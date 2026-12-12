@@ -105,9 +105,16 @@ struct Reprocess: AsyncParsableCommand {
 /// ticker. All state transitions happen on the main actor.
 @MainActor
 final class AppController {
-    private enum RecordingOrigin: String {
+    private enum RecordingOrigin: Equatable {
         case manual
-        case zoom = "Zoom auto"
+        case automatic(CallService)
+
+        var label: String? {
+            switch self {
+            case .manual: nil
+            case .automatic(let service): "\(service.rawValue) auto"
+            }
+        }
     }
 
     private let root: URL
@@ -116,7 +123,7 @@ final class AppController {
     private var session: RecordingSession?
     private var sessionOrigin: RecordingOrigin?
     private var ticker: Timer?
-    private var zoomMonitor: ZoomCallMonitor?
+    private var callMonitor: CallActivityMonitor?
 
     init(root: URL) {
         self.root = root
@@ -125,17 +132,25 @@ final class AppController {
         menuBar.onQuit = { [weak self] in self?.shutdown() }
         menuBar.update(recording: false, elapsed: nil)
 
-        if Config.zoomAutoRecordEnabled() {
-            let monitor = ZoomCallMonitor(
-                startDelay: Config.zoomAutoRecordStartDelay(),
-                stopDelay: Config.zoomAutoRecordStopDelay()
+        var automaticServices = Set<CallService>()
+        if Config.zoomAutoRecordEnabled() { automaticServices.insert(.zoom) }
+        if Config.telemostAutoRecordEnabled() { automaticServices.insert(.telemost) }
+        if !automaticServices.isEmpty {
+            let monitor = CallActivityMonitor(
+                enabledServices: automaticServices,
+                startDelay: Config.autoRecordStartDelay(),
+                stopDelay: Config.autoRecordStopDelay()
             )
-            monitor.onCallStarted = { [weak self] in self?.zoomCallStarted() }
-            monitor.onCallStopped = { [weak self] in self?.zoomCallStopped() }
-            zoomMonitor = monitor
+            monitor.onCallStarted = { [weak self] call in self?.callStarted(call) }
+            monitor.onCallSwitched = { [weak self] from, to in
+                self?.callSwitched(from: from, to: to)
+            }
+            monitor.onCallStopped = { [weak self] call in self?.callStopped(call) }
+            callMonitor = monitor
             monitor.start()
+            let names = automaticServices.map(\.rawValue).sorted().joined(separator: ", ")
             FileHandle.standardError.write(Data(
-                "zoom auto-record enabled · start after \(Config.zoomAutoRecordStartDelay())s · stop after \(Config.zoomAutoRecordStopDelay())s\n".utf8
+                "auto-record enabled for \(names) · start after \(Config.autoRecordStartDelay())s · stop after \(Config.autoRecordStopDelay())s\n".utf8
             ))
         }
 
@@ -153,7 +168,7 @@ final class AppController {
 
     /// Stop any live session cleanly (finalizing files) and exit.
     func shutdown() {
-        zoomMonitor?.stop()
+        callMonitor?.stop()
         stopSession()
         NSApp.terminate(nil)
     }
@@ -173,7 +188,7 @@ final class AppController {
             try newSession.start()
             session = newSession
             sessionOrigin = origin
-            let source = origin == .manual ? "" : " (\(origin.rawValue))"
+            let source = origin.label.map { " (\($0))" } ?? ""
             FileHandle.standardError.write(Data(
                 "● recording\(source) → \(newSession.dir.path)\n".utf8
             ))
@@ -208,20 +223,39 @@ final class AppController {
         }
     }
 
-    private func zoomCallStarted() {
+    private func callStarted(_ call: CallIdentity) {
         guard session == nil else {
             FileHandle.standardError.write(Data(
-                "zoom call detected · recording already active; leaving manual state unchanged\n".utf8
+                "\(call.service.rawValue) call detected · recording already active; leaving manual state unchanged\n".utf8
             ))
             return
         }
-        FileHandle.standardError.write(Data("zoom call detected · starting recording\n".utf8))
-        startSession(origin: .zoom)
+        FileHandle.standardError.write(Data(
+            "\(call.service.rawValue) call detected · starting recording\n".utf8
+        ))
+        startSession(origin: .automatic(call.service))
     }
 
-    private func zoomCallStopped() {
-        guard sessionOrigin == .zoom else { return }
-        FileHandle.standardError.write(Data("zoom call ended · stopping automatic recording\n".utf8))
+    private func callSwitched(from: CallIdentity, to: CallIdentity) {
+        guard case .automatic(let service) = sessionOrigin,
+              service == from.service else {
+            return
+        }
+        FileHandle.standardError.write(Data(
+            "\(from.service.rawValue) call changed to \(to.service.rawValue) · splitting recording session\n".utf8
+        ))
+        stopSession()
+        startSession(origin: .automatic(to.service))
+    }
+
+    private func callStopped(_ call: CallIdentity) {
+        guard case .automatic(let service) = sessionOrigin,
+              service == call.service else {
+            return
+        }
+        FileHandle.standardError.write(Data(
+            "\(call.service.rawValue) call ended · stopping automatic recording\n".utf8
+        ))
         stopSession()
     }
 

@@ -5,7 +5,7 @@ import Foundation
 /// mono. Buffers stream straight to disk — nothing is held in memory, so
 /// session length is unbounded.
 ///
-/// With voice processing on (the default), Apple's echo canceller subtracts
+/// With optional voice processing on, Apple's echo canceller subtracts
 /// speaker playback from the mic so the system track doesn't bleed into the
 /// mic track. VoiceProcessingIO is a duplex unit, not an input effect: it
 /// needs a rendered output path and one explicit mono client format on both
@@ -53,6 +53,9 @@ final class MicRecorder: @unchecked Sendable {
     /// Stop capturing and finalize the file. Idempotent.
     func stop() {
         guard isRecording else { return }
+        let selectedInput = DefaultInputDeviceSnapshot()
+        defer { selectedInput.restoreIfChanged(context: "microphone shutdown") }
+
         isRecording = false
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
@@ -65,6 +68,9 @@ final class MicRecorder: @unchecked Sendable {
     /// once at start, and a second time (voiceProcessing: false) if the
     /// liveness check trips.
     private func attach(voiceProcessing: Bool) throws {
+        let selectedInput = DefaultInputDeviceSnapshot()
+        defer { selectedInput.restoreIfChanged(context: "microphone startup") }
+
         engine = AVAudioEngine()
         let input = engine.inputNode
 

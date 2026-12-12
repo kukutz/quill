@@ -5,7 +5,7 @@ import Foundation
 ///     {
 ///       "recordings_dir": "~/Recordings",
 ///       "transcription": {
-///         "enabled": true, "engine": "parakeet", "model": "v3",
+///         "enabled": true, "engine": "whisper", "model": "large-v3-turbo",
 ///         "language": "pt", "silence_threshold_db": -34
 ///       },
 ///       "diarization": {
@@ -14,10 +14,10 @@ import Foundation
 ///         "match_margin": 0.08
 ///       },
 ///       "auto_record": {
-///         "zoom": true, "start_delay_seconds": 3,
+///         "zoom": true, "telemost": true, "start_delay_seconds": 3,
 ///         "stop_delay_seconds": 20
 ///       },
-///       "mic_voice_processing": true,
+///       "mic_voice_processing": false,
 ///       "on_stop": "my-hook"
 ///     }
 ///
@@ -58,11 +58,12 @@ enum Config {
     }
 
     /// Configured model for the engine, or nil when unset — each engine
-    /// applies its own default, so the key can't mean two things at once.
+    /// applies its own default, so the value is interpreted in the context of
+    /// `transcription.engine`.
     /// For parakeet: "v3" (multilingual, default) or "v2" (English-only,
-    /// marginally higher recall on English). Whisper ships one model,
-    /// "whisper-large-v3-turbo". Engines warn and fall back for anything they
-    /// don't recognize.
+    /// marginally higher recall on English). For whisper: "large-v3-turbo"
+    /// (default), "large-v3", or "large-v2". Engines warn and fall back for
+    /// anything they don't recognize.
     static func transcriptionModel() -> String? {
         guard let model = transcription()?["model"] as? String, !model.isEmpty else { return nil }
         return model
@@ -141,15 +142,24 @@ enum Config {
         autoRecord()?["zoom"] as? Bool ?? false
     }
 
-    /// Continuous Zoom audio required before starting. A small debounce keeps
-    /// notification sounds and device reconfiguration from creating sessions.
-    static func zoomAutoRecordStartDelay() -> TimeInterval {
+    /// Start and stop recordings from the native Yandex Telemost desktop app's
+    /// Core Audio activity. Browser tabs are deliberately excluded because
+    /// Core Audio cannot distinguish a Telemost tab from any other tab using
+    /// the browser microphone.
+    static func telemostAutoRecordEnabled() -> Bool {
+        autoRecord()?["telemost"] as? Bool ?? false
+    }
+
+    /// Continuous meeting-app audio required before starting. A small
+    /// debounce keeps notification sounds and device reconfiguration from
+    /// creating sessions, and confirms a new Zoom helper before a split.
+    static func autoRecordStartDelay() -> TimeInterval {
         seconds(autoRecord()?["start_delay_seconds"], fallback: 3, range: 0...60)
     }
 
-    /// How long Zoom may lose audio IO before an automatic recording stops.
-    /// This absorbs device switches and short reconnects during a live call.
-    static func zoomAutoRecordStopDelay() -> TimeInterval {
+    /// How long a meeting app may lose audio IO before an automatic recording
+    /// stops. This absorbs device switches and short reconnects in a live call.
+    static func autoRecordStopDelay() -> TimeInterval {
         seconds(autoRecord()?["stop_delay_seconds"], fallback: 20, range: 1...300)
     }
 

@@ -35,9 +35,18 @@ transcription speed.
    automatically (the menu shows progress); a notification fires when the
    transcript is ready.
 
-For hands-free Zoom recording, enable `auto_record.zoom` in the config below.
-quill watches Zoom's Core Audio activity: opening Zoom alone does nothing;
-joining computer audio starts a recording, and leaving the call stops it.
+For hands-free recording, enable `auto_record.zoom` and/or
+`auto_record.telemost` in the config below. quill watches the enabled apps'
+Core Audio activity: opening an app alone does nothing; joining computer audio
+starts a recording, and leaving the call stops it. When Zoom replaces its
+meeting-host process while moving from one call to another, quill closes the
+first session and starts a new one after the normal start debounce, even if
+the calls are closer together than the stop delay.
+
+Quill records the default input that was selected when capture started. It
+does not choose an input device, and it snapshots/restores the macOS default
+around Core Audio startup and shutdown in case an aggregate or voice-processing
+device tries to change the user's selection.
 
 Each session lands in `~/Recordings/<yyyy.MM.dd-HHmm>/`:
 
@@ -79,12 +88,22 @@ on next launch (the filesystem is the queue: a session with `meta.json` but no
 
 ### Whisper
 
-Set `transcription.engine` to `"whisper"` for **Whisper large-v3-turbo** via
+Set `transcription.engine` to `"whisper"` to use Whisper via
 [WhisperKit](https://github.com/argmaxinc/WhisperKit) — the accuracy option.
-It's ~1 GB and roughly 20x slower than parakeet (about six minutes for a
-one-hour meeting, against twenty seconds), and it's meaningfully better on
-non-English speech and technical vocabulary. Weights download once into
-`~/Library/Application Support/quill/models`.
+`transcription.model` selects the checkpoint:
+
+| Value | Approximate download | Trade-off |
+|---|---:|---|
+| `"large-v3-turbo"` | 1.6 GB | default; best speed/accuracy balance |
+| `"large-v3"` | 3.1 GB | full model; first choice when accuracy matters most |
+| `"large-v2"` | 3.1 GB | full previous generation; useful for A/B evaluation |
+
+The default large-v3-turbo is roughly 20x slower than parakeet (about six
+minutes for a one-hour meeting, against twenty seconds) and meaningfully
+better on non-English speech and technical vocabulary. Full large-v3 and
+large-v2 use more memory and take longer. Each selected model downloads once
+into `~/Library/Application Support/quill/models`; switching models keeps the
+existing cache and downloads the newly selected weights on first use.
 
 Whisper needs a language, unlike parakeet v3. Set `transcription.language`
 (`"pt"`, `"en"`, `"es"`, …) and quill forces it. Leave it unset and Whisper
@@ -158,8 +177,10 @@ Optional, at `~/.config/quill/config.json`:
     "match_threshold": 0.42, "match_margin": 0.08
   },
   "auto_record": {
-    "zoom": true, "start_delay_seconds": 3, "stop_delay_seconds": 20
+    "zoom": true, "telemost": true,
+    "start_delay_seconds": 3, "stop_delay_seconds": 20
   },
+  "mic_voice_processing": false,
   "on_stop": "my-hook"
 }
 ```
@@ -172,8 +193,10 @@ Optional, at `~/.config/quill/config.json`:
   parakeet.
 - `transcription.model` — for parakeet, the model version: `"v3"` (default,
   multilingual, self-detecting) or `"v2"` (English-only, marginally higher
-  recall on English). An unrecognized value warns and falls back to v3.
-  Whisper ships one model, `"whisper-large-v3-turbo"`.
+  recall on English). For whisper: `"large-v3-turbo"` (default),
+  `"large-v3"`, or `"large-v2"`. An unrecognized value warns and falls back
+  to the selected engine's default (`v3` for parakeet, `large-v3-turbo` for
+  whisper). `transcript.json` records the concrete model used.
 - `transcription.language` — force the spoken language for whisper (`"pt"`,
   `"en"`, …). Unset means whisper detects from the first window, which
   mislabels a meeting that opens in another language. Parakeet ignores this —
@@ -198,10 +221,18 @@ Optional, at `~/.config/quill/config.json`:
 - `auto_record.zoom` — automatically start and stop recordings from Zoom's
   audio activity (default off). Manual recording always wins: quill never
   auto-stops a session that was started from the menu.
-- `auto_record.start_delay_seconds` — continuous Zoom audio before automatic
-  start (default 3 seconds), filtering notification sounds and device churn.
-- `auto_record.stop_delay_seconds` — inactive Zoom audio before automatic stop
-  (default 20 seconds), allowing short reconnects and device switches.
+- `auto_record.telemost` — the same for the native Yandex Telemost desktop app
+  (`ru.yandex.desktop.telemost`, default off). Browser tabs are deliberately
+  not watched: Core Audio cannot tell a Telemost tab from another site using
+  the browser microphone.
+- `auto_record.start_delay_seconds` — continuous meeting-app audio before
+  automatic start (default 3 seconds), filtering notification sounds and
+  device churn. It is also the confirmation delay before splitting on a new
+  Zoom meeting-host process.
+- `auto_record.stop_delay_seconds` — inactive meeting-app audio before
+  automatic stop (default 20 seconds), allowing short reconnects and device
+  switches. A confirmed new Zoom meeting does not wait for this delay: it gets
+  a separate session immediately.
 - `mic_voice_processing` — Apple's echo cancellation on the mic (default off).
   Set `true` when recording meetings through the speakers, so playback doesn't
   bleed into the mic track and get transcribed twice as "me". The trade: while
@@ -233,8 +264,8 @@ quill install --uninstall
 - **Swift** — single SPM executable target
 - **Core Audio process tap** (`AudioHardwareCreateProcessTap`, macOS 14.2+) —
   system audio capture via a private aggregate device
-- **Core Audio process activity** — Zoom call start/stop detection without
-  Accessibility permissions or UI scripting
+- **Core Audio process activity** — Zoom and native Telemost call-boundary
+  detection without Accessibility permissions or UI scripting
 - **AVAudioEngine** — mic capture
 - **AVAudioFile** — streaming AAC encode into CAF
 - **FluidAudio / Parakeet** — on-device Core ML transcription (default)
@@ -265,8 +296,8 @@ quill install --uninstall
   plausible participant count.
 - Voice identification is deliberately conservative. Use several samples from
   different calls and keep `participant_N` when a match is ambiguous.
-- Zoom auto-record starts when Zoom connects to computer audio, not when the
-  meeting window opens. Calls joined without computer audio are intentionally
-  ignored.
+- Automatic recording starts when Zoom or native Telemost connects to computer
+  audio, not when the meeting window opens. Calls joined without computer audio
+  are intentionally ignored; browser-based Telemost is not monitored.
 - The binary embeds its Info.plist (`__TEXT,__info_plist`) so TCC can
   attribute permissions to quill itself when running as a LaunchAgent.

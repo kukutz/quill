@@ -96,15 +96,19 @@ enum DoctorReport {
             "downloads automatically on first transcription — record a short test session while online"
 
         if Config.transcriptionEngine() == "whisper" {
+            let selected = WhisperEngine.configuredModel()
             let folder = WhisperEngine.modelStore
                 .appendingPathComponent("models/argmaxinc/whisperkit-coreml", isDirectory: true)
-                .appendingPathComponent(WhisperEngine.whisperKitModel, isDirectory: true)
+                .appendingPathComponent(selected.whisperKitIdentifier, isDirectory: true)
             if FileManager.default.fileExists(atPath: folder.path) {
                 return Check(name: "transcription", status: .ok, remediation: nil)
             }
             return Check(
                 name: "transcription",
-                status: .warn("whisper model not downloaded (~1 GB)"),
+                status: .warn(
+                    "whisper \(selected.rawValue) not downloaded "
+                        + "(\(selected.approximateDownload))"
+                ),
                 remediation: downloadsOnFirstUse
             )
         }

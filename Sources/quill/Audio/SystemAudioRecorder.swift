@@ -45,6 +45,9 @@ final class SystemAudioRecorder {
     func start(writingTo url: URL) throws {
         guard !isRecording else { return }
 
+        let selectedInput = DefaultInputDeviceSnapshot()
+        defer { selectedInput.restoreIfChanged(context: "system-audio startup") }
+
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         description.name = "quill system tap"
         description.isPrivate = true
@@ -71,6 +74,9 @@ final class SystemAudioRecorder {
     /// Stop capturing and finalize the file. Idempotent.
     func stop() {
         guard isRecording else { return }
+        let selectedInput = DefaultInputDeviceSnapshot()
+        defer { selectedInput.restoreIfChanged(context: "system-audio shutdown") }
+
         isRecording = false
         if let procID, aggregateID != kAudioObjectUnknown {
             AudioDeviceStop(aggregateID, procID)

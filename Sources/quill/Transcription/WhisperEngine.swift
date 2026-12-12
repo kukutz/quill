@@ -2,12 +2,41 @@ import AVFoundation
 import Foundation
 import WhisperKit
 
-/// Whisper large-v3-turbo via WhisperKit's Core ML port (~1 GB). Roughly 20x
-/// slower than parakeet — about six minutes for a one-hour meeting on Apple
-/// Silicon, against twenty seconds — and noticeably more accurate, especially
-/// on non-English speech and technical vocabulary. The engine to pick when the
-/// transcript matters more than the turnaround.
+/// Whisper via WhisperKit's Core ML ports. The default large-v3-turbo is
+/// roughly 20x slower than parakeet — about six minutes for a one-hour meeting
+/// on Apple Silicon, against twenty seconds — and noticeably more accurate,
+/// especially on non-English speech and technical vocabulary. Full large-v3
+/// and large-v2 are available when accuracy matters more than turnaround.
 actor WhisperEngine: TranscriptionEngine {
+    enum Model: String, CaseIterable, Sendable {
+        case largeV3Turbo = "large-v3-turbo"
+        case largeV3 = "large-v3"
+        case largeV2 = "large-v2"
+
+        /// Exact folder identifiers in argmaxinc/whisperkit-coreml. The
+        /// v20240930 checkpoint is OpenAI's pruned large-v3-turbo; the other
+        /// two are the full 32-decoder-layer models.
+        var whisperKitIdentifier: String {
+            switch self {
+            case .largeV3Turbo:
+                return "openai_whisper-large-v3-v20240930_turbo"
+            case .largeV3:
+                return "openai_whisper-large-v3"
+            case .largeV2:
+                return "openai_whisper-large-v2"
+            }
+        }
+
+        var provenance: String { "whisper-\(rawValue)" }
+
+        var approximateDownload: String {
+            switch self {
+            case .largeV3Turbo: return "~1.6 GB"
+            case .largeV3, .largeV2: return "~3.1 GB"
+            }
+        }
+    }
+
     enum EngineError: Error, CustomStringConvertible {
         case notPrepared
         case unreadableAudio(URL, Error?)
@@ -32,12 +61,31 @@ actor WhisperEngine: TranscriptionEngine {
         .homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/quill/models", isDirectory: true)
 
-    /// WhisperKit's own repo identifier for the model, distinct from the name
-    /// recorded as transcript provenance.
-    static let whisperKitModel = "openai_whisper-large-v3-v20240930_turbo"
+    /// Resolve the shared `transcription.model` key in Whisper's namespace.
+    /// Nil keeps existing installs on turbo; invalid values warn rather than
+    /// silently downloading an unexpected multi-gigabyte model.
+    static func configuredModel() -> Model {
+        let configured = Config.transcriptionModel()
+        guard let model = resolveModel(configured) else {
+            FileHandle.standardError.write(Data(
+                "warning: unknown whisper model \"\(configured ?? "")\" — using large-v3-turbo\n".utf8
+            ))
+            return .largeV3Turbo
+        }
+        return model
+    }
+
+    /// Pure resolver kept separate so the accepted config contract is easy to
+    /// test without reading or mutating the user's real config file.
+    static func resolveModel(_ configured: String?) -> Model? {
+        guard let configured else { return .largeV3Turbo }
+        return Model(rawValue: configured)
+    }
 
     nonisolated let name = "whisper"
-    nonisolated let model = "whisper-large-v3-turbo"
+    nonisolated let model: String
+
+    private let selectedModel: Model
 
     /// `WhisperKit` is a plain non-Sendable class, so Swift 6 refuses to pass
     /// an actor-isolated instance to its own nonisolated methods. Boxing it
@@ -50,10 +98,15 @@ actor WhisperEngine: TranscriptionEngine {
 
     private var pipeline: Pipeline?
 
+    init(model: Model = WhisperEngine.configuredModel()) {
+        selectedModel = model
+        self.model = model.provenance
+    }
+
     func prepare() async throws {
         guard pipeline == nil else { return }
         let config = WhisperKitConfig(
-            model: Self.whisperKitModel,
+            model: selectedModel.whisperKitIdentifier,
             downloadBase: Self.modelStore,
             verbose: false,
             prewarm: true,

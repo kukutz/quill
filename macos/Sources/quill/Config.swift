@@ -185,6 +185,13 @@ enum Config {
         load()?["mic_voice_processing"] as? Bool ?? false
     }
 
+    /// Microphone to keep as the macOS default input when a connecting device
+    /// (typically Bluetooth headphones) takes it over: `"built-in"` or a
+    /// device-name substring. Unset means quill never changes the default.
+    static func preferredInput() -> String? {
+        load()?["preferred_input"] as? String
+    }
+
     /// Parse the config file. A malformed config is reported on stderr rather
     /// than silently ignored — recordings landing in an unexpected place is
     /// worse than a warning.

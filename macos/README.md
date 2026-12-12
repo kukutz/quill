@@ -219,6 +219,7 @@ Optional, at `~/.config/quill/config.json`:
     "start_delay_seconds": 3, "stop_delay_seconds": 20
   },
   "mic_voice_processing": false,
+  "preferred_input": "built-in",
   "on_stop": "my-hook"
 }
 ```
@@ -277,6 +278,14 @@ Optional, at `~/.config/quill/config.json`:
   the voice unit is live, macOS ducks other playback slightly (`.min` ducking
   is configured, but it can't be zeroed). On headphones there's no echo to
   cancel, so raw capture is the better default.
+- `preferred_input` — microphone to keep as the macOS default input:
+  `"built-in"` for the Mac's own mic, or a device-name substring such as
+  `"Yeti"`. Bluetooth headphones switch the default input to their headset mic
+  every time they reconnect, which also drops them into the low-quality
+  hands-free profile and cuts a running mic track. With this set, quill
+  switches back when the default input changes within five seconds of a device
+  connecting or disconnecting. A switch you make yourself in System Settings is
+  left alone. Unset (default) means quill never changes the default input.
 - `on_stop` — shell command spawned with the session directory as its
   argument, **after the transcript is written** (or right after recording if
   transcription is disabled). Wire it to whatever comes next: summarization,

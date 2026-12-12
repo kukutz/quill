@@ -126,6 +126,7 @@ final class AppController {
     private var captureStatus = RecordingSession.CaptureStatus.allHealthy
     private var ticker: Timer?
     private var callMonitor: CallActivityMonitor?
+    private var inputGuard: PreferredInputGuard?
 
     init(root: URL) {
         self.root = root
@@ -133,6 +134,12 @@ final class AppController {
         menuBar.onOpenFolder = { [weak self] in self?.openFolder() }
         menuBar.onQuit = { [weak self] in self?.shutdown() }
         menuBar.update(.idle)
+
+        if let preference = PreferredInputGuard.Preference(config: Config.preferredInput()) {
+            let guardian = PreferredInputGuard(preference: preference)
+            guardian.start()
+            inputGuard = guardian
+        }
 
         var automaticServices = Set<CallService>()
         if Config.zoomAutoRecordEnabled() { automaticServices.insert(.zoom) }
@@ -171,6 +178,7 @@ final class AppController {
     /// Stop any live session cleanly (finalizing files) and exit.
     func shutdown() {
         callMonitor?.stop()
+        inputGuard?.stop()
         stopSession()
         NSApp.terminate(nil)
     }

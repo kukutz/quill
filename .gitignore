@@ -1,2 +1,12 @@
 .build/
 .DS_Store
+.vs/
+bin/
+obj/
+.journal/
+
+# local projection of GitHub issues
+.issues/
+
+# local planning notes
+.plan/

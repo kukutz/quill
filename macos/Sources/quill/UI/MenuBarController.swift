@@ -3,8 +3,14 @@ import AppKit
 /// Status bar item in the top-right of the menu bar. Shows recording state at
 /// a glance and provides the only persistent control surface for the daemon
 /// (since we run as `.accessory` — no dock icon, no main window).
+///
+/// The menu is never touched while it is open unless the recording state
+/// itself changes. Rewriting items once a second (elapsed counter, tint,
+/// hidden lines) makes AppKit re-lay out the open menu and drop the
+/// highlighted item; a trackpad tap has no pointer movement to restore it, so
+/// the click selected nothing and only key equivalents worked.
 @MainActor
-final class MenuBarController {
+final class MenuBarController: NSObject, NSMenuDelegate {
     /// What the menu communicates about capture. Recovering and degraded are
     /// distinct from healthy recording so a user glancing mid-meeting can see
     /// that something happened; elapsed time stays visible in every recording
@@ -21,12 +27,17 @@ final class MenuBarController {
     private let warningLabel: NSMenuItem
     private let transcriptionLabel: NSMenuItem
     private let toggleItem: NSMenuItem
+    private var menuIsOpen = false
+    private var shown: (display: Display, signalWarning: Bool)?
+    private var latest: (display: Display, signalWarning: Bool) = (.idle, false)
+    private var shownTranscription: String??
+    private var latestTranscription: String?
 
     var onToggle: (() -> Void)?
     var onOpenFolder: (() -> Void)?
     var onQuit: (() -> Void)?
 
-    init() {
+    override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         let menu = NSMenu()
@@ -71,10 +82,12 @@ final class MenuBarController {
         )
         menu.addItem(quit)
 
+        super.init()
         for item in [toggleItem, openFolder, quit] {
             item.target = self
         }
 
+        menu.delegate = self
         statusItem.menu = menu
 
         if let button = statusItem.button {
@@ -93,35 +106,93 @@ final class MenuBarController {
     /// track that is still delivering callbacks) — its own line, never the
     /// same visual state as stopped callbacks.
     func update(_ display: Display, signalWarning: Bool = false) {
-        switch display {
-        case .idle:
-            stateLabel.title = "idle"
-            toggleItem.title = "Start recording"
-            statusItem.button?.contentTintColor = nil
-        case .recording(let elapsed):
-            stateLabel.title = "● recording · \(elapsed)"
-            toggleItem.title = "Stop recording"
-            statusItem.button?.contentTintColor = .systemRed
-        case .recovering(let track, let elapsed):
-            stateLabel.title = "◐ recovering \(track) · \(elapsed)"
-            toggleItem.title = "Stop recording"
-            statusItem.button?.contentTintColor = .systemOrange
-        case .degraded(let track, let elapsed):
-            stateLabel.title = "⚠ \(track) capture lost · \(elapsed)"
-            toggleItem.title = "Stop recording"
-            statusItem.button?.contentTintColor = .systemOrange
+        latest = (display, signalWarning)
+        // While the menu is open, only a change of recording state (start,
+        // stop, recovery) is applied; elapsed ticks wait for it to close.
+        if menuIsOpen, let shown, Self.sameState(shown.display, display),
+            shown.signalWarning == signalWarning
+        {
+            return
         }
-        let warn = signalWarning && display != .idle
-        warningLabel.title = warn ? "△ system audio silent" : ""
-        warningLabel.isHidden = !warn
+        apply(display, signalWarning: signalWarning)
     }
 
     /// Show transcription progress/failure as a second status line in the
     /// menu; nil hides it. Independent of recording state — a new recording
     /// can run while the last one transcribes.
     func updateTranscription(_ text: String?) {
-        transcriptionLabel.title = text ?? ""
-        transcriptionLabel.isHidden = text == nil
+        latestTranscription = text
+        // Progress text changes often; don't relayout an open menu for it,
+        // but do show the line appearing or disappearing.
+        if menuIsOpen, let shown = shownTranscription, (shown == nil) == (text == nil) { return }
+        applyTranscription(text)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        apply(latest.display, signalWarning: latest.signalWarning)
+        applyTranscription(latestTranscription)
+        menuIsOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsOpen = false
+        apply(latest.display, signalWarning: latest.signalWarning)
+        applyTranscription(latestTranscription)
+    }
+
+    private static func sameState(_ a: Display, _ b: Display) -> Bool {
+        switch (a, b) {
+        case (.idle, .idle), (.recording, .recording): return true
+        case (.recovering(let x, _), .recovering(let y, _)): return x == y
+        case (.degraded(let x, _), .degraded(let y, _)): return x == y
+        default: return false
+        }
+    }
+
+    private func applyTranscription(_ text: String?) {
+        if let shown = shownTranscription, shown == text { return }
+        shownTranscription = .some(text)
+        set(transcriptionLabel, title: text ?? "", hidden: text == nil)
+    }
+
+    /// Assign only what changed: every NSMenuItem setter invalidates the
+    /// menu's layout even when the value is the same.
+    private func set(_ item: NSMenuItem, title: String, hidden: Bool? = nil) {
+        if item.title != title { item.title = title }
+        if let hidden, item.isHidden != hidden { item.isHidden = hidden }
+    }
+
+    private func apply(_ display: Display, signalWarning: Bool) {
+        if let shown, shown.display == display, shown.signalWarning == signalWarning { return }
+        shown = (display, signalWarning)
+        let state: String
+        let toggle: String
+        let tint: NSColor?
+        switch display {
+        case .idle:
+            state = "idle"
+            toggle = "Start recording"
+            tint = nil
+        case .recording(let elapsed):
+            state = "● recording · \(elapsed)"
+            toggle = "Stop recording"
+            tint = .systemRed
+        case .recovering(let track, let elapsed):
+            state = "◐ recovering \(track) · \(elapsed)"
+            toggle = "Stop recording"
+            tint = .systemOrange
+        case .degraded(let track, let elapsed):
+            state = "⚠ \(track) capture lost · \(elapsed)"
+            toggle = "Stop recording"
+            tint = .systemOrange
+        }
+        set(stateLabel, title: state)
+        set(toggleItem, title: toggle)
+        if statusItem.button?.contentTintColor != tint {
+            statusItem.button?.contentTintColor = tint
+        }
+        let warn = signalWarning && display != .idle
+        set(warningLabel, title: warn ? "△ system audio silent" : "", hidden: !warn)
     }
 
     // Inlined Lucide feather SVG. Keeping it in source means the executable

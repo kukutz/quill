@@ -42,6 +42,17 @@ final class RecordingSession {
     var onStatus: ((CaptureStatus) -> Void)?
     /// Fired once per degradation episode — never once per watchdog tick.
     var onDegraded: ((TrackKind) -> Void)?
+    /// Fired once when the system track goes exact-zero mid-call while the
+    /// mic still carries signal (upstream #81); argument is session ms.
+    var onSystemSilence: ((Int) -> Void)?
+
+    /// System track that carried real audio, then exact zeros for this long
+    /// while the mic kept delivering signal: the call app's output stopped
+    /// reaching the tap (seen when a screen recording starts). Callbacks keep
+    /// arriving, so the stall watchdog never fires.
+    nonisolated static let systemSilenceRebuildMs = 30_000
+    private var systemCarriedSignal = false
+    private var systemSilenceHandled = false
 
     /// Per-track lifecycle: the recorder, its health machine, and the
     /// segments recorded so far. Reference type so tick can mutate in place.
@@ -192,7 +203,51 @@ final class RecordingSession {
                 execute(command, on: track)
             }
         }
+        checkSystemSilence(nowMs: now)
         publishStatus()
+    }
+
+    /// Pure decision for the mid-call system silence check.
+    nonisolated static func systemWentSilent(
+        system: TelemetrySnapshot, mic: TelemetrySnapshot?, carriedSignal: Bool, thresholdMs: Int
+    ) -> Bool {
+        guard carriedSignal, system.zeroRunMs >= thresholdMs, let mic else { return false }
+        // A live microphone is never exact zero; a hardware-muted one is.
+        return mic.framesWritten > 0 && mic.zeroRunMs == 0
+    }
+
+    /// Rebuild the system tap once on a fresh segment, keep what was already
+    /// written, record a warning, and tell the user. If the rebuilt tap is
+    /// silent too, the ordinary silence warning stays on in the menu.
+    private func checkSystemSilence(nowMs now: Int) {
+        guard !systemSilenceHandled, let system = trackState(for: .system),
+            system.machine != nil, system.pendingRestart == nil
+        else { return }
+        let telemetry = system.recorder.telemetry()
+        if telemetry.framesWritten > 0, telemetry.zeroRunMs == 0 { systemCarriedSignal = true }
+        guard
+            Self.systemWentSilent(
+                system: telemetry,
+                mic: trackState(for: .mic)?.recorder.telemetry(),
+                carriedSignal: systemCarriedSignal,
+                thresholdMs: Self.systemSilenceRebuildMs
+            )
+        else { return }
+        systemSilenceHandled = true
+        FileHandle.standardError.write(
+            Data("system audio went silent mid-call — rebuilding the tap\n".utf8))
+        record(system.recorder.stop(), into: system)
+        system.segmentIndex += 1
+        system.machine?.segmentRotated(
+            atMs: now,
+            warning: "system audio went exact-zero while the mic had signal — tap rebuilt"
+        )
+        do {
+            try startSegment(system)
+        } catch {
+            system.machine?.fault(atMs: nowMs())
+        }
+        onSystemSilence?(now - Self.systemSilenceRebuildMs)
     }
 
     // MARK: -

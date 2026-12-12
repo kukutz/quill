@@ -36,9 +36,22 @@ struct Run: AsyncParsableCommand {
         // startup are informational, not fatal.
         let checks = DoctorReport.run(recordingsRoot: root)
         if !DoctorReport.allOK(checks) {
+            // Every failing check (microphone denied, recordings folder
+            // unusable) needs the user to act; retrying can't fix it. Exit 0 so
+            // the LaunchAgent's KeepAlive{SuccessfulExit:false} doesn't
+            // relaunch quill into the same failure forever (upstream #60).
             FileHandle.standardError.write(Data("startup checks failed:\n".utf8))
             DoctorReport.print(checks)
-            throw ExitCode(1)
+            let failed = checks.compactMap { check -> String? in
+                if case .fail(let why) = check.status { return "\(check.name): \(why)" }
+                return nil
+            }
+            notifyUser(
+                title: "quill can't start",
+                body: failed.joined(separator: "; ") + " — fix it, then run quill install --launch-at-login",
+                wait: true
+            )
+            throw ExitCode.success
         }
 
         let app = NSApplication.shared
@@ -205,6 +218,13 @@ final class AppController {
                 notifyUser(
                     title: "quill — \(kind.label) capture lost",
                     body: "Recovery failed; the recording will be marked incomplete."
+                )
+            }
+            newSession.onSystemSilence = { atMs in
+                let s = max(0, atMs / 1000)
+                notifyUser(
+                    title: "quill — call audio went silent",
+                    body: String(format: "System audio stopped at %d:%02d; capture was restarted. Check that the other side is still recorded.", s / 60, s % 60)
                 )
             }
             try newSession.start()

@@ -226,3 +226,42 @@ final class RecordingSessionTests: QuillTestCase {
         XCTAssertNil(system.stop())  // already stopped by rollback
     }
 }
+
+@Suite("System silence mid-call")
+struct SystemSilenceTests {
+    func snapshot(frames: Int64, zeroRunMs: Int) -> TelemetrySnapshot {
+        var t = TelemetrySnapshot()
+        t.framesWritten = frames
+        t.zeroRunMs = zeroRunMs
+        return t
+    }
+
+    @Test func silentSystemWithLiveMicTriggers() {
+        #expect(
+            RecordingSession.systemWentSilent(
+                system: snapshot(frames: 1000, zeroRunMs: 31_000),
+                mic: snapshot(frames: 1000, zeroRunMs: 0),
+                carriedSignal: true, thresholdMs: 30_000))
+    }
+
+    @Test func legitimateSilenceDoesNotTrigger() {
+        // Never carried audio (nothing playing since start).
+        #expect(
+            !RecordingSession.systemWentSilent(
+                system: snapshot(frames: 1000, zeroRunMs: 60_000),
+                mic: snapshot(frames: 1000, zeroRunMs: 0),
+                carriedSignal: false, thresholdMs: 30_000))
+        // Mic muted to exact zeros too.
+        #expect(
+            !RecordingSession.systemWentSilent(
+                system: snapshot(frames: 1000, zeroRunMs: 60_000),
+                mic: snapshot(frames: 1000, zeroRunMs: 40_000),
+                carriedSignal: true, thresholdMs: 30_000))
+        // Not long enough yet.
+        #expect(
+            !RecordingSession.systemWentSilent(
+                system: snapshot(frames: 1000, zeroRunMs: 10_000),
+                mic: snapshot(frames: 1000, zeroRunMs: 0),
+                carriedSignal: true, thresholdMs: 30_000))
+    }
+}

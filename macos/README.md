@@ -3,7 +3,8 @@
 A minimal, fully local macOS meeting recorder + transcriber. One menu-bar
 click records your mic and all system audio as two separate tracks; when you
 stop, quill transcribes both on-device and writes a speaker-tagged transcript.
-Nothing ever leaves the machine.
+Nothing leaves the machine, unless you turn on the optional assistant and give
+it a server to ask.
 
 The macOS implementation is a single Swift binary with a menu-bar tray and no
 app bundle.
@@ -17,6 +18,13 @@ cd quill
 sudo ./scripts/install-macos
 quill install --launch-at-login   # optional — runs in the background on login
 ```
+
+`build-macos` signs the binary with a code-signing certificate named
+`quill local signing` (override with `QUILL_SIGN_IDENTITY`) when the keychain
+has one; otherwise it stays ad-hoc signed. macOS ties privacy grants such as
+Accessibility to the signature, and an ad-hoc one changes with every build,
+so without the certificate the grant has to be given again after each
+install. A self-signed certificate is enough; it needn't be trusted.
 
 For direct development inside this platform package:
 
@@ -61,6 +69,7 @@ Each session lands in `~/Recordings/<yyyy.MM.dd-HHmm>/`:
 | `system.caf` | everything the Mac played — the other side of the call (AAC) |
 | `mic-002.caf`, `system-002.caf`, … | additional segments, present only if capture had to restart mid-session (see below) |
 | `meta.json` | start/end timestamps, duration, per-track segments/offsets, and capture status (`complete`/`recovered`/`incomplete`) |
+| `call-tiles.json` | who Zoom or Telemost showed as speaking, over time (names of accounts and rooms); absent without such a call or the permissions |
 | `transcript.json` | canonical transcript — engine provenance + timed, speaker-tagged segments |
 | `transcript.md` | the same transcript rendered for reading |
 | `transcribe.log` | transcription progress/errors for this session |
@@ -71,6 +80,19 @@ Optional speaker diarization can then split the system track into
 `participant_1`, `participant_2`, and so on. CAF on purpose: unlike m4a, it
 needs no finalization pass — if the process dies mid-meeting, everything
 already written is still readable.
+
+## Settings
+
+**Settings…** in the menu covers the options below and writes them to
+`~/.config/quill/config.json` as you change them; editing the file by hand
+works just as well, and keys quill doesn't know are kept. Changes apply at
+once. Those that rebuild the live window, the hotkey, the call monitor or the
+microphone guard wait for the current recording or call to end.
+
+Out of the box quill records when you click and transcribes with Whisper.
+Everything that watches calls, reads the screen, takes names, changes the
+microphone, stops a recording by itself or sends text to a server is off until you
+turn it on.
 
 ## Capture recovery
 
@@ -106,15 +128,16 @@ the tail or an unrecovered stall).
 
 ## Transcription
 
-Built in, on-device, automatic. The default engine is **Parakeet TDT 0.6B v3**
-via [FluidAudio](https://github.com/FluidInference/FluidAudio)'s Core ML port —
-roughly 20 seconds per hour of audio on Apple Silicon. v3 is the multilingual
-model (25 European languages plus Japanese) and detects the spoken language on
-its own, so there's nothing to configure for a non-English meeting.
+Built in, on-device, automatic. Pick the engine in Settings → Transcription or
+with `transcription.engine`:
 
-Set `transcription.model` to `"v2"` for the English-only model, which has
-marginally higher recall on English. Models (~600 MB) download once on first
-transcription; `quill doctor` tells you whether they're already cached so
+| Engine | Languages | Speed | Setup |
+|---|---|---|---|
+| `"whisper"` (default) | about 100 | about 6 minutes per hour of audio | downloads 1.6 GB on first use |
+| `"parakeet"` | 25 European ones and Japanese | about 20 seconds per hour | downloads 600 MB on first use |
+| `"gigaam"` | Russian only | about 1.5 minutes per hour | one button or command, 1 GB |
+
+`quill doctor` tells you whether the chosen engine's model is already there, so
 you're never downloading after an important meeting.
 
 Each track is transcribed separately, shifted by its start offset so both
@@ -126,8 +149,7 @@ on next launch (the filesystem is the queue: a session with `meta.json` but no
 
 ### Whisper
 
-Set `transcription.engine` to `"whisper"` to use Whisper via
-[WhisperKit](https://github.com/argmaxinc/WhisperKit) — the accuracy option.
+The default, via [WhisperKit](https://github.com/argmaxinc/WhisperKit).
 `transcription.model` selects the checkpoint:
 
 | Value | Approximate download | Trade-off |
@@ -157,6 +179,48 @@ activity inside every decoded segment. It also strips Whisper control and
 timestamp tokens before writing the transcript. The energy threshold is
 configurable with `transcription.silence_threshold_db`; `quill doctor` checks
 that the model for the currently selected engine is already cached.
+
+### Parakeet
+
+Set `transcription.engine` to `"parakeet"` for Parakeet TDT 0.6B v3 via
+[FluidAudio](https://github.com/FluidInference/FluidAudio)'s Core ML port: much
+faster than Whisper and less accurate, above all on non-English speech. v3
+detects the spoken language on its own. Set `transcription.model` to `"v2"` for
+the English-only model, which has marginally higher recall on English.
+
+### GigaAM
+
+For meetings in Russian: Sber's
+[GigaAM v4](https://github.com/salute-developers/GigaAM) end-to-end RNN-T, run on
+the CPU through ONNX Runtime, for the final transcript and for the live re-pass.
+In a small local comparison it made about half as many word errors in Russian as
+Whisper large-v3-turbo and wrote nothing on silence. It adds punctuation and
+case itself. It knows only Russian: use whisper for calls in other languages.
+
+To set it up on an Apple Silicon Mac, choose GigaAM in Settings → Transcription
+and press **Download**, or run:
+
+```sh
+quill setup-gigaam --use   # without --use it only downloads
+```
+
+That fetches about 1 GB into `~/Library/Application Support/quill/models/gigaam-v4`
+and checks every file against a known SHA-256 before using it:
+
+| File | Source |
+|---|---|
+| `v4_rnnt_encoder.onnx`, `v4_rnnt_e2e_decoder.onnx`, `v4_rnnt_e2e_joint.onnx`, `v4_rnnt_e2e_vocab.txt` | [istupakov/gigaam-v4-onnx](https://huggingface.co/istupakov/gigaam-v4-onnx) at `8dc5855a` |
+| `silero_vad_v6.onnx` | [faster-whisper 1.2.1](https://github.com/SYSTRAN/faster-whisper/tree/v1.2.1/faster_whisper/assets) |
+| `libonnxruntime.1.32.0.dylib` | [ONNX Runtime 1.32.0](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0) |
+
+If any is missing, quill logs it, `quill doctor` warns, and Whisper does the
+work.
+
+Silero VAD cuts pauses out first; phrases up to 1.5 s apart stay in one window
+of at most 18 s, because short fragments cost this model accuracy. The loaded
+model takes about 1 GB of RAM while a call is live or a recording is being
+transcribed. `transcription.model`, `language` and `silence_threshold_db` don't
+apply.
 
 ## Speaker diarization and voice identification
 
@@ -191,6 +255,16 @@ only when both its cosine-distance threshold and its lead over the second-best
 profile pass; otherwise the honest `participant_N` label stays in place.
 Predicted matches never update profiles automatically.
 
+When `call-tiles.json` is there, a voice without a voiceprint name takes the
+name of the call tile it mostly spoke from; a second voice of the same tile
+becomes "Room · 2". An utterance clearly spoken from another tile than its
+voice's goes to that tile. A tile is an account or a room, so the name is a hint
+about who spoke. `transcript.json` keeps `participant_N` as `speaker_id`, for
+`quill voices label`, and the tile as `call_tile`.
+On somebody's own account (a name without digits, not a room) the main voice
+is taken for its owner: a voiceprint match naming someone else is dropped
+unless it is a very close one.
+
 Voiceprints are biometric data. Quill stores only 256-dimensional embeddings,
 not copied audio, in
 `~/Library/Application Support/quill/voiceprints.json`, written owner-only
@@ -206,7 +280,7 @@ Optional, at `~/.config/quill/config.json`:
 {
   "recordings_dir": "~/Recordings",
   "transcription": {
-    "enabled": true, "engine": "parakeet", "model": "v3",
+    "enabled": true, "engine": "whisper", "model": "large-v3-turbo",
     "language": "pt", "silence_threshold_db": -34
   },
   "diarization": {
@@ -218,8 +292,10 @@ Optional, at `~/.config/quill/config.json`:
     "zoom": true, "telemost": true,
     "start_delay_seconds": 3, "stop_delay_seconds": 20
   },
+  "call_names": { "enabled": true, "screen": true, "my_name": "Ann Lee" },
   "mic_voice_processing": false,
   "preferred_input": "built-in",
+  "ui_language": "en",
   "on_stop": "my-hook"
 }
 ```
@@ -227,13 +303,13 @@ Optional, at `~/.config/quill/config.json`:
 - `recordings_dir` — where sessions land. Resolution order: `--out` flag >
   config > `~/Recordings`.
 - `transcription.enabled` — set `false` to just record.
-- `transcription.engine` — `"parakeet"` (default, fast) or `"whisper"`
-  (slower, more accurate). An unrecognized value warns and falls back to
-  parakeet.
-- `transcription.model` — for parakeet, the model version: `"v3"` (default,
-  multilingual, self-detecting) or `"v2"` (English-only, marginally higher
-  recall on English). For whisper: `"large-v3-turbo"` (default),
-  `"large-v3"`, or `"large-v2"`. An unrecognized value warns and falls back
+- `transcription.engine` — `"whisper"` (default), `"parakeet"` (faster, less
+  accurate) or `"gigaam"` (Russian only, see above). An unrecognized value
+  warns and falls back to whisper.
+- `transcription.model` — for whisper: `"large-v3-turbo"` (default),
+  `"large-v3"`, or `"large-v2"`. For parakeet, the model version: `"v3"`
+  (default, multilingual, self-detecting) or `"v2"` (English-only, marginally
+  higher recall on English). An unrecognized value warns and falls back
   to the selected engine's default (`v3` for parakeet, `large-v3-turbo` for
   whisper). `transcript.json` records the concrete model used.
 - `transcription.language` — force the spoken language for whisper (`"pt"`,
@@ -258,8 +334,13 @@ Optional, at `~/.config/quill/config.json`:
   (default `0.08`; higher is stricter). Tune thresholds against your own
   validation calls rather than making them looser after a single miss.
 - `auto_record.zoom` — automatically start and stop recordings from Zoom's
-  audio activity (default off). Manual recording always wins: quill never
-  auto-stops a session that was started from the menu.
+  audio activity (default off). A recording started from the menu during a
+  call (or up to a minute before it) follows that call: it stops with it, and
+  back-to-back meetings are split. One started outside a call stays manual, and
+  a later call neither stops nor splits it. When Zoom's audio runs on from one
+  meeting into the next, the change is seen by the meeting window closing and
+  coming back with other people or a new `CptHost` helper process (needs
+  `call_names`).
 - `auto_record.telemost` — the same for the native Yandex Telemost desktop app
   (`ru.yandex.desktop.telemost`, default off). Browser tabs are deliberately
   not watched: Core Audio cannot tell a Telemost tab from another site using
@@ -272,6 +353,15 @@ Optional, at `~/.config/quill/config.json`:
   automatic stop (default 20 seconds), allowing short reconnects and device
   switches. A confirmed new Zoom meeting does not wait for this delay: it gets
   a separate session immediately.
+- `call_names.enabled` — name voices after the Zoom or Telemost tile that is
+  speaking, and split back-to-back Zoom meetings (default off; see
+  [Names from the call window](#names-from-the-call-window)).
+- `call_names.screen` — find the active speaker by the green frame on screen
+  (on when `call_names` is; needs Screen Recording).
+- `call_names.my_name` — your display name in calls, or a list, to tell your own
+  tile from the others'. Default: your macOS full name and login.
+- `ui_language` — `"en"` (default) or `"ru"`: quill's menus, windows,
+  notifications and assistant answers. Not the language of the meetings.
 - `mic_voice_processing` — Apple's echo cancellation on the mic (default off).
   Set `true` when recording meetings through the speakers, so playback doesn't
   bleed into the mic track and get transcribed twice as "me". The trade: while
@@ -284,12 +374,174 @@ Optional, at `~/.config/quill/config.json`:
   every time they reconnect, which also drops them into the low-quality
   hands-free profile and cuts a running mic track. With this set, quill
   switches back when the default input changes within five seconds of a device
-  connecting or disconnecting. A switch you make yourself in System Settings is
-  left alone. Unset (default) means quill never changes the default input.
+  connecting or disconnecting. A Bluetooth headset mic is replaced whenever it
+  is the default, even if you picked it, so it is never recorded from. Any other
+  mic you choose yourself in System Settings is left alone. Unset (default)
+  means quill never changes the default input.
 - `on_stop` — shell command spawned with the session directory as its
   argument, **after the transcript is written** (or right after recording if
   transcription is disabled). Wire it to whatever comes next: summarization,
   filing, indexing.
+
+## Forgotten recordings and disk space
+
+A manual recording can stop by itself after some minutes in which neither
+track had audible sound and no call was detected, and after some hours in any
+case. Both are off by default; set them in Settings or in the config:
+
+```json
+"auto_stop": { "silence_minutes": 15, "max_hours": 4 }
+```
+
+Recordings that follow a call stop when the call ends. Any recording stops cleanly when free space drops below 500 MB, and a
+recording that starts with less than 2 GB free shows a warning. Each stop
+sends a notification with the reason.
+
+```json
+"disk": { "warn_gb": 2, "stop_mb": 500 }
+```
+
+`0` disables a limit. `launchctl bootout`/SIGTERM and ^C close the current
+recording cleanly before quill exits.
+
+## Live transcript and "what was just said?"
+
+Optional, off by default. While recording, both tracks also go through a
+streaming model (Nemotron 0.6B multilingual via FluidAudio, on the Neural
+Engine, ~6× faster than real time). Lines appear in a floating window (`me` in
+blue, `them` in orange) and are appended to `live.md` in the session folder.
+Each line first appears in grey as the streaming draft; when the speaker
+pauses, the utterance's audio is re-transcribed with Whisper, or GigaAM when it
+is the chosen engine (about 1 s per line), and the line turns black. The model is
+loaded for the duration of a recording (~1.5 GB of RAM for Whisper); set
+`"refine": false` under `live` to keep only the draft. The final
+`transcript.md` is still made by the offline engine after the meeting.
+
+Remote voices are told apart too. Each finished `them` utterance gets a
+WeSpeaker voice embedding (10–20 ms, the same model as the offline
+diarization) and joins the nearest voice heard so far in this meeting, or
+starts a new one (`speaker 1`, `speaker 2`, …, each in its own colour).
+Utterances longer than 4 s are scanned in 2 s windows; where the voice changes
+without a pause, the line is split at the re-pass's word timings. A voice is named
+from your voiceprint library (see above) once its averaged embedding, or two
+of its utterances, match a profile; earlier lines are relabelled, and two
+voices that turn out to be one person are merged. At the end of the recording
+`live.md` is rewritten with the final labels. Labels can still be wrong at the start of a call and
+for similar voices. Click a voice's label in the window to type who it is:
+every line of that voice in this meeting takes the name, voiceprints no longer
+override it, and an empty name brings the number back. With **Remember this voice
+for future meetings** ticked, the voice is also saved to the
+voiceprint library under that name (added to an existing profile of the same
+name), so later live windows and offline transcripts recognise it. Only clean
+speech counts: the 70% of the voice's utterances nearest its centre and within
+cosine distance 0.4; at least 20 s of it is needed, otherwise the title bar
+says how much there is and you can click again later. Undo with
+`quill voices remove <name>`. `"remember_voices": true`
+under `live` ticks that box beforehand; `"speakers": false` turns voice labels
+off.
+
+The window keeps following new lines while its scroll bar is at or near the
+bottom and stops when you scroll up.
+
+### Names from the call window
+
+Optional, off by default: `call_names.enabled`. It names voices in the live
+window and in the final transcript, and saves the names shown in the call to
+`call-tiles.json` in the session folder.
+
+In Zoom, quill reads who is speaking. Names and places of the video tiles
+come from Zoom's accessibility tree (English Zoom UI; needs the Accessibility
+permission for quill). Up to 7.1.9 the tree also marked the active speaker;
+7.2.5 does that only while VoiceOver runs, so quill looks for the green frame
+around the tile on screen: twice a second it captures Zoom's meeting window
+alone, in memory, and drops the picture. That needs the Screen Recording
+permission (System Settings → Privacy & Security → Screen & System Audio
+Recording); set `"screen": false` under `call_names` to turn it off. While
+the window is in another Space its tree can't be read, so the framed tile's
+label is read off the picture (Vision, on this Mac) and matched to names
+already seen. Nothing leaves the machine. An utterance only joins voices heard from the same tile,
+voices from different tiles never merge, and a voice without a hand-given or
+voiceprint name takes its tile's name. On somebody's own account the main voice
+takes the account's name even if a voiceprint resembles it. A meeting room is one tile for several
+people, so a second voice from it shows as `Room · 2`. Your own tile is
+recognised by your macOS full name or login (set `"my_name"`, one name or a list,
+under `call_names` if the call shows another), or else by when you speak, and ignored. Zoom marks nobody in a call
+of two; there, remote speech is credited to the other tile. Within one tile a wider spread
+(0.65) still counts as the same voice, and a voiceprint name stays with one
+tile.
+
+The native Telemost app has neither tiles nor names in its accessibility tree,
+but outlines every speaking tile in green. quill finds the outlines in the
+picture of Telemost's own window, in any layout, windowed or full screen, and
+reads each name off its tile (on this Mac, with Vision); this needs only Screen
+Recording. Telemost can outline several people at once: your own tile is set
+aside, and with two others outlined nobody is credited. While you share your
+screen, the tiles are read off Telemost's floating panel. When Telemost stops
+redrawing its window (covered by another one or minimized), names pause after
+5 seconds until it draws again.
+
+The same tiles split automatic Zoom recordings when you go straight from one
+meeting into the next: Zoom may keep its audio running, so the audio monitor
+sees one call. When the meeting window comes back after closing and at least
+half of the other participants are new, the recording is cut and a new one
+starts; the same people coming back (say, from another Space) keep it going.
+
+### Assistant
+
+Optional, off by default, and the one feature that sends anything off the Mac.
+You give it an OpenAI-compatible chat endpoint and a model; there is no default
+server. The transcript so far goes there only when you ask, never in the
+background.
+
+A global hotkey (default ⌃⌥Space, no Accessibility permission needed) sends
+the transcript to an LLM and shows a short answer: what was said in the last
+two minutes, what the current phrase refers to from earlier, and what was asked
+of you. Type a question in the answer window to ask something else. Two buttons under
+the live transcript give one-click summaries: **Last 2 min** and **Asked of me**
+(requests, assignments and open questions addressed to you over the whole
+meeting, open ones first). Only enable this with an endpoint you are allowed to
+send meeting content to. A model served on this Mac works too.
+
+```json
+"live": {
+  "enabled": true,
+  "show_window": true,
+  "chunk_ms": 1120,
+  "assist": {
+    "enabled": true,
+    "hotkey": "ctrl+alt+space",
+    "endpoint": "https://api.example.com/v1/chat/completions",
+    "model": "model-name",
+    "auth_scheme": "Bearer",
+    "my_names": ["Ann", "Annie"]
+  }
+}
+```
+
+The token is read from `QUILL_ASSIST_TOKEN`, else from the login keychain
+(service `quill-assist`). Store it once in Settings → Assistant or with
+`quill assist-token --from-env MY_TOKEN` (or pipe it on stdin); a server on
+`localhost` needs none. The first
+live session downloads and compiles the model (~4 minutes); later ones start in
+under a minute.
+
+### Call probe (developer)
+
+`"call_probe": true` under `live` makes each recording log what changes in
+the Zoom / Telemost windows' accessibility tree, once a second, to
+`call-probe.log` in the session folder (times are seconds since the start of
+the recording, so they line up with `live.md`). It is there to find out
+whether the call app marks the active speaker, so live voices could take
+account names. It needs the Accessibility permission for the installed `quill`
+(System Settings → Privacy & Security → Accessibility); quill asks for it once.
+The log contains participant names and any visible chat text and stays local.
+
+`quill call-probe --full --out FILE --seconds 60` logs every attribute of Zoom's
+meeting window next to who the green frame shows, for finding a new mark when
+Zoom changes. Run the installed `quill` through `launchctl submit` so quill's own
+permissions apply (they go by path). launchd restarts a submitted job when it
+exits, which overwrites the log: give it more seconds than you need, copy the
+log, then `launchctl remove` the job.
 
 ## CLI
 
@@ -304,6 +556,10 @@ quill voices list
 quill voices remove <name-or-id>
 quill install --launch-at-login
 quill install --uninstall
+quill setup-gigaam [--use]   # download the GigaAM engine
+quill assist-token --from-env MY_TOKEN   # store the assistant's token
+quill live-test <audio>      # streaming-model speed/accuracy on a file
+quill live-replay <session> --out <dir> [--ask]  # replay a recording live
 ```
 
 ## Stack
@@ -315,12 +571,13 @@ quill install --uninstall
   detection without Accessibility permissions or UI scripting
 - **AVAudioEngine** — mic capture
 - **AVAudioFile** — streaming AAC encode into CAF
-- **FluidAudio / Parakeet** — on-device Core ML transcription (default)
+- **WhisperKit / Whisper large-v3-turbo** — on-device Core ML transcription
+  (default)
+- **FluidAudio / Parakeet** — the same, faster and less accurate
+- **ONNX Runtime / GigaAM v4** — optional, for Russian
 - **FluidAudio / Pyannote Community-1 + WeSpeaker + VBx** — optional offline
   speaker diarization and voice embeddings
-- **WhisperKit / Whisper large-v3-turbo** — on-device Core ML transcription
-  (the accuracy option)
-- **NSStatusItem** — the whole UI
+- **NSStatusItem**, a few small windows — the whole UI
 
 ## Gotchas
 

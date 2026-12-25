@@ -7,7 +7,7 @@ import WhisperKit
 /// on Apple Silicon, against twenty seconds — and noticeably more accurate,
 /// especially on non-English speech and technical vocabulary. Full large-v3
 /// and large-v2 are available when accuracy matters more than turnaround.
-actor WhisperEngine: TranscriptionEngine {
+actor WhisperEngine: SampleTranscriptionEngine {
     enum Model: String, CaseIterable, Sendable {
         case largeV3Turbo = "large-v3-turbo"
         case largeV3 = "large-v3"
@@ -144,16 +144,28 @@ actor WhisperEngine: TranscriptionEngine {
             throw EngineError.unreadableAudio(audio, error)
         }
 
+        return try await transcribe(
+            samples: samples, label: audio.lastPathComponent, wordTimestamps: true, quiet: false)
+    }
+
+    /// Transcribe 16 kHz mono samples with the same silence guard as files.
+    /// `wordTimestamps: false` is faster and enough for the live re-pass.
+    func transcribe(
+        samples: [Float], label: String, wordTimestamps: Bool, quiet: Bool
+    ) async throws -> [TranscriptSegment] {
+        guard let pipeline else { throw EngineError.notPrepared }
         let detector = EnergyVAD(energyThreshold: Self.silenceThreshold())
         let voiceActivity = detector.voiceActivity(in: samples)
         guard voiceActivity.contains(true) else {
-            Self.log("whisper: skipped silent track \(audio.lastPathComponent)")
+            if !quiet { Self.log("whisper: skipped silent track \(label)") }
             return []
         }
 
+        var options = Self.decodingOptions()
+        options.wordTimestamps = wordTimestamps
         let results = try await pipeline.kit.transcribe(
             audioArray: samples,
-            decodeOptions: Self.decodingOptions()
+            decodeOptions: options
         )
 
         let rawSegments = results.flatMap(\.segments)
@@ -167,11 +179,8 @@ actor WhisperEngine: TranscriptionEngine {
             )
         }
         let dropped = rawSegments.count - keptSegments.count
-        if dropped > 0 {
-            Self.log(
-                "whisper: dropped \(dropped) silent segment(s) from "
-                    + audio.lastPathComponent
-            )
+        if dropped > 0, !quiet {
+            Self.log("whisper: dropped \(dropped) silent segment(s) from " + label)
         }
 
         return keptSegments

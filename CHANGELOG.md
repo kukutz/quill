@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased (fork)
+
+- **Changed default:** recordings are transcribed with Whisper instead of
+  Parakeet. Set `transcription.engine` to `"parakeet"` to keep the old one.
+- Added a Settings window for everything in `config.json`, in English or Russian.
+- Added GigaAM v4 as an engine for Russian, with a checked one-step download
+  (Settings or `quill setup-gigaam`).
+- Added a live transcript window with voice labels (opt-in).
+- Added an assistant that answers questions about the meeting through a server
+  you configure (opt-in, no default server).
+- Added speaker names from the Zoom and Telemost windows, in the live window and
+  the final transcript, and splitting of back-to-back Zoom meetings (opt-in).
+- Added limits for forgotten manual recordings (opt-in), and a clean stop
+  before the disk runs out.
+- With a preferred microphone set, a Bluetooth headset mic is never recorded from.
+
 ## 0.1.3 - 2026-08-04
 
 - Fixed macOS route changes silently truncating capture: both tracks now have

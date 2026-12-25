@@ -91,6 +91,9 @@ final class MicRecorder: TrackRecorder, @unchecked Sendable {
         voiceProcessing: Bool,
         onEvent: @escaping @Sendable (RecorderEvent) -> Void
     ) throws {
+        // Opening a Bluetooth headset mic would drop the headphones into the
+        // hands-free profile. Before the snapshot, so it isn't undone.
+        PreferredInputGuard.replaceHeadsetNow()
         let selectedInput = DefaultInputDeviceSnapshot()
         defer { selectedInput.restoreIfChanged(context: "microphone startup") }
 
@@ -308,6 +311,8 @@ final class MicRecorder: TrackRecorder, @unchecked Sendable {
             let hostTime = when.isHostTimeValid ? when.hostTime : nil
             if let error = segment.write(buffer, hostTime: hostTime) {
                 onEvent(.writeFailed(error))
+            } else {
+                LiveAudioBus.shared.publish(.mic, buffer)
             }
         }
     }
@@ -340,6 +345,8 @@ final class MicRecorder: TrackRecorder, @unchecked Sendable {
             let hostTime = when.isHostTimeValid ? when.hostTime : nil
             if let error = segment.write(mono, hostTime: hostTime) {
                 onEvent(.writeFailed(error))
+            } else {
+                LiveAudioBus.shared.publish(.mic, mono)
             }
         }
     }

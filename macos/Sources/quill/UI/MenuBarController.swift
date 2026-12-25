@@ -27,6 +27,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let warningLabel: NSMenuItem
     private let transcriptionLabel: NSMenuItem
     private let toggleItem: NSMenuItem
+    private let openFolderItem: NSMenuItem
+    private let settingsItem: NSMenuItem
+    private let quitItem: NSMenuItem
+    private var liveItems: [NSMenuItem] = []
     private var menuIsOpen = false
     private var shown: (display: Display, signalWarning: Bool)?
     private var latest: (display: Display, signalWarning: Bool) = (.idle, false)
@@ -35,7 +39,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     var onToggle: (() -> Void)?
     var onOpenFolder: (() -> Void)?
+    var onSettings: (() -> Void)?
     var onQuit: (() -> Void)?
+    var onToggleLive: (() -> Void)?
+    var onAsk: (() -> Void)?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -60,30 +67,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         toggleItem = NSMenuItem(
-            title: "Start recording",
+            title: "",
             action: #selector(toggleClicked),
             keyEquivalent: "r"
         )
         menu.addItem(toggleItem)
 
-        let openFolder = NSMenuItem(
-            title: "Open recordings folder",
+        openFolderItem = NSMenuItem(
+            title: "",
             action: #selector(openFolderClicked),
             keyEquivalent: "o"
         )
-        menu.addItem(openFolder)
+        menu.addItem(openFolderItem)
 
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(
-            title: "Quit quill",
+        settingsItem = NSMenuItem(title: "", action: #selector(settingsClicked), keyEquivalent: ",")
+        menu.addItem(settingsItem)
+
+        quitItem = NSMenuItem(
+            title: "",
             action: #selector(quitClicked),
             keyEquivalent: "q"
         )
-        menu.addItem(quit)
+        menu.addItem(quitItem)
 
         super.init()
-        for item in [toggleItem, openFolder, quit] {
+        for item in [toggleItem, openFolderItem, settingsItem, quitItem] {
             item.target = self
         }
 
@@ -96,6 +106,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             button.image = image
             button.imagePosition = .imageLeft
         }
+        relabel()
+    }
+
+    /// Put the titles in the current interface language.
+    func relabel() {
+        openFolderItem.title = tr("Open recordings folder", "Открыть папку записей")
+        settingsItem.title = tr("Settings…", "Настройки…")
+        quitItem.title = tr("Quit quill", "Выйти из quill")
+        shown = nil
+        apply(latest.display, signalWarning: latest.signalWarning)
     }
 
     /// Reflect capture state in the icon tint and menu item titles. The menu
@@ -170,20 +190,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let tint: NSColor?
         switch display {
         case .idle:
-            state = "idle"
-            toggle = "Start recording"
+            state = tr("idle", "запись не идёт")
+            toggle = tr("Start recording", "Начать запись")
             tint = nil
         case .recording(let elapsed):
-            state = "● recording · \(elapsed)"
-            toggle = "Stop recording"
+            state = tr("● recording · \(elapsed)", "● идёт запись · \(elapsed)")
+            toggle = tr("Stop recording", "Остановить запись")
             tint = .systemRed
         case .recovering(let track, let elapsed):
-            state = "◐ recovering \(track) · \(elapsed)"
-            toggle = "Stop recording"
+            state = tr("◐ recovering \(track) · \(elapsed)", "◐ восстанавливаю \(track) · \(elapsed)")
+            toggle = tr("Stop recording", "Остановить запись")
             tint = .systemOrange
         case .degraded(let track, let elapsed):
-            state = "⚠ \(track) capture lost · \(elapsed)"
-            toggle = "Stop recording"
+            state = tr("⚠ \(track) capture lost · \(elapsed)", "⚠ не пишется \(track) · \(elapsed)")
+            toggle = tr("Stop recording", "Остановить запись")
             tint = .systemOrange
         }
         set(stateLabel, title: state)
@@ -192,7 +212,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             statusItem.button?.contentTintColor = tint
         }
         let warn = signalWarning && display != .idle
-        set(warningLabel, title: warn ? "△ system audio silent" : "", hidden: !warn)
+        set(warningLabel, title: warn ? tr("△ system audio silent", "△ нет звука собеседников") : "", hidden: !warn)
     }
 
     // Inlined Lucide feather SVG. Keeping it in source means the executable
@@ -219,5 +239,32 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleClicked() { onToggle?() }
     @objc private func openFolderClicked() { onOpenFolder?() }
+    @objc private func settingsClicked() { onSettings?() }
     @objc private func quitClicked() { onQuit?() }
+    @objc private func liveClicked() { onToggleLive?() }
+    @objc private func askClicked() { onAsk?() }
+
+    /// Live transcript entries, there only while `live.enabled` is set.
+    func setLiveItems(enabled: Bool, assistHotkey: String?) {
+        guard let menu = statusItem.menu else { return }
+        liveItems.forEach(menu.removeItem)
+        liveItems = []
+        guard enabled else { return }
+        liveItems.append(
+            NSMenuItem(
+                title: tr("Live transcript", "Живая расшифровка"), action: #selector(liveClicked),
+                keyEquivalent: "l"))
+        if let assistHotkey {
+            liveItems.append(
+                NSMenuItem(
+                    title: tr("What was just said? (\(assistHotkey))", "Что сейчас обсуждают? (\(assistHotkey))"),
+                    action: #selector(askClicked), keyEquivalent: ""))
+        }
+        var index = menu.index(of: openFolderItem) + 1
+        for item in liveItems {
+            item.target = self
+            menu.insertItem(item, at: index)
+            index += 1
+        }
+    }
 }

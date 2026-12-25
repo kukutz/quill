@@ -45,6 +45,8 @@ enum TrackKind: String, Codable, CaseIterable, Sendable {
 
     /// Human-readable name for menu and notification text.
     var label: String { self == .mic ? "microphone" : "system audio" }
+    /// The same for menus and notifications.
+    var uiLabel: String { self == .mic ? tr("microphone", "микрофон") : tr("system audio", "звук системы") }
 
     /// Base file name of the track's first segment ("mic.caf"); later
     /// segments append a counter ("mic-002.caf").
@@ -128,6 +130,9 @@ struct TelemetrySnapshot: Equatable, Sendable {
     var lastBufferEndMs: Int?
     var framesWritten: Int64 = 0
     var zeroRunMs: Int = 0
+    /// Session time of the last buffer with audible signal (peak above
+    /// `TrackTelemetry.audiblePeak`); drives the forgotten-recording stop.
+    var lastAudibleMs: Int?
     var lastError: String?
 }
 
@@ -140,9 +145,16 @@ final class TrackTelemetry: @unchecked Sendable {
 
     /// Record one successfully written buffer. `allZero` feeds the silence
     /// diagnostic; it never affects transport health.
-    func recordWrite(nowMs: Int, bufferEndMs: Int, frames: Int, durationMs: Int, allZero: Bool) {
+    /// Peak level counted as "someone is talking or something is playing"
+    /// (about -30 dBFS); the laptop mic's idle floor peaks well below it.
+    static let audiblePeak: Float = 0.03
+
+    func recordWrite(
+        nowMs: Int, bufferEndMs: Int, frames: Int, durationMs: Int, allZero: Bool, audible: Bool = false
+    ) {
         lock.lock()
         defer { lock.unlock() }
+        if audible { state.lastAudibleMs = nowMs }
         if state.firstWriteMs == nil { state.firstWriteMs = nowMs }
         state.lastWriteMs = nowMs
         state.lastBufferEndMs = max(state.lastBufferEndMs ?? 0, bufferEndMs)

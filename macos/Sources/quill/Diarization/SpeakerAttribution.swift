@@ -15,6 +15,8 @@ struct AttributedSpeaker: Sendable, Equatable {
     let speakerID: String
     let label: String
     let match: VoiceMatch?
+    /// The call tile this voice mostly spoke from, when known.
+    var tile: String? = nil
 }
 
 struct SpeakerAttributionResult: Sendable, Equatable {

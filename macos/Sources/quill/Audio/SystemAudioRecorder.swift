@@ -259,6 +259,8 @@ final class SystemAudioRecorder: TrackRecorder, @unchecked Sendable {
             let hostTime = stamp.mFlags.contains(.hostTimeValid) ? stamp.mHostTime : nil
             if let error = segment.write(buffer, hostTime: hostTime) {
                 onEvent(.writeFailed(error))
+            } else {
+                LiveAudioBus.shared.publish(.system, buffer)
             }
         }
         guard status == noErr, let procID else { throw RecorderError.ioProcCreationFailed(status) }

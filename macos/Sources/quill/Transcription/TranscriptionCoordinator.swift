@@ -14,6 +14,13 @@ actor TranscriptionCoordinator {
         case failed(session: String)
     }
 
+    /// Overrides the configured engine (`quill reprocess --engine`).
+    private let engineName: String?
+
+    init(engineName: String? = nil) {
+        self.engineName = engineName
+    }
+
     private var queue: [URL] = []
     private var draining = false
     private var engine: TranscriptionEngine?
@@ -95,14 +102,14 @@ actor TranscriptionCoordinator {
             publish(.transcribing(session: dir.lastPathComponent, queued: queue.count))
             do {
                 try await transcribe(dir)
-                notifyUser(title: "quill — transcript ready", body: dir.lastPathComponent)
+                notifyUser(title: tr("quill — transcript ready", "quill — расшифровка готова"), body: dir.lastPathComponent)
                 runHook(for: dir)
             } catch {
                 log(dir, "transcription failed: \(error)")
                 lastFailure = dir.lastPathComponent
                 notifyUser(
-                    title: "quill — transcription failed",
-                    body: "\(dir.lastPathComponent) — see transcribe.log"
+                    title: tr("quill — transcription failed", "quill — не удалось расшифровать"),
+                    body: "\(dir.lastPathComponent) — " + tr("see transcribe.log", "см. transcribe.log")
                 )
             }
         }
@@ -129,6 +136,7 @@ actor TranscriptionCoordinator {
         // clock, so timing gaps around a capture recovery stay visible.
         let (inputs, captureStatus) = try SessionMeta.readInputs(from: dir)
         let engine = try await preparedEngine()
+        let tiles = CallTiles.read(from: dir)
 
         var merged: [Transcript.Segment] = []
         var diarization: Transcript.Diarization?
@@ -153,7 +161,8 @@ actor TranscriptionCoordinator {
             let attributed: [AttributedTranscriptSegment]
             if input.speaker == "them", Config.diarizationEnabled(), !segments.isEmpty {
                 do {
-                    var result = try await diarize(segments, audio: audio, sessionDir: dir)
+                    var result = try await diarize(
+                        segments, audio: audio, sessionDir: dir, tiles: tiles, offsetMs: input.offsetMs)
                     // A capture recovery splits the system track into several
                     // files, each clustered on its own. Cluster N of a later
                     // file is not known to be the same voice as cluster N of
@@ -177,7 +186,7 @@ actor TranscriptionCoordinator {
                     // to destroy one. Preserve the old `them` output on any
                     // model, audio, or voice-library failure.
                     log(dir, "diarization failed — keeping them: \(error)")
-                    attributed = Self.unattributed(segments, speaker: input.speaker)
+                    attributed = Self.byTile(segments, tiles: tiles, offsetMs: input.offsetMs)
                 }
             } else {
                 attributed = Self.unattributed(segments, speaker: input.speaker)
@@ -200,17 +209,19 @@ actor TranscriptionCoordinator {
     private func preparedEngine() async throws -> TranscriptionEngine {
         if let engine { return engine }
         let engine: TranscriptionEngine
-        switch Config.transcriptionEngine() {
+        switch engineName ?? Config.transcriptionEngine() {
         case "parakeet":
             engine = ParakeetEngine()
         case "whisper":
             engine = WhisperEngine()
+        case "gigaam":
+            engine = try await GigaAMEngine.preparedOrWhisper()
         case let other:
             FileHandle.standardError.write(
                 Data(
-                    "warning: unknown transcription engine \"\(other)\" — using parakeet\n".utf8
+                    "warning: unknown transcription engine \"\(other)\" — using whisper\n".utf8
                 ))
-            engine = ParakeetEngine()
+            engine = WhisperEngine()
         }
         try await engine.prepare()
         self.engine = engine
@@ -220,7 +231,9 @@ actor TranscriptionCoordinator {
     private func diarize(
         _ segments: [TranscriptSegment],
         audio: URL,
-        sessionDir: URL
+        sessionDir: URL,
+        tiles: CallTiles?,
+        offsetMs: Int
     ) async throws -> (segments: [AttributedTranscriptSegment], info: Transcript.Diarization?) {
         let diarizer: SpeakerDiarizer
         if let current = self.diarizer {
@@ -235,7 +248,7 @@ actor TranscriptionCoordinator {
         let snapshot = try await diarizer.process(audio)
         guard !snapshot.turns.isEmpty else {
             log(sessionDir, "diarization found no speaker turns — keeping them")
-            return (Self.unattributed(segments, speaker: "them"), nil)
+            return (Self.byTile(segments, tiles: tiles, offsetMs: offsetMs), nil)
         }
 
         var matches: [String: VoiceMatch] = [:]
@@ -257,16 +270,20 @@ actor TranscriptionCoordinator {
             }
         }
 
-        let result = SpeakerAttribution.attribute(
+        var result = SpeakerAttribution.attribute(
             segments,
             turns: snapshot.turns,
             matches: matches
         )
+        if let tiles {
+            result = TileNames.apply(
+                result, turns: snapshot.turns, tiles: tiles, offset: Double(offsetMs) / 1000)
+        }
         let speakers = result.speakers.map(Transcript.Diarization.Speaker.init)
         let identified = speakers.filter { $0.profile_id != nil }.count
         log(
             sessionDir,
-            "diarization done — \(speakers.count) participant(s), \(identified) identified"
+            "diarization done — \(speakers.count) participant(s), \(identified) identified, \(speakers.filter { $0.call_tile != nil }.count) from call tiles"
         )
         return (
             result.segments,
@@ -310,6 +327,19 @@ actor TranscriptionCoordinator {
             )
         }
         return (segments, info)
+    }
+
+    /// Without diarized voices, only utterances clearly spoken from one call
+    /// tile get a name; the rest stay `them`.
+    static func byTile(
+        _ segments: [TranscriptSegment], tiles: CallTiles?, offsetMs: Int
+    ) -> [AttributedTranscriptSegment] {
+        let plain = unattributed(segments, speaker: "them")
+        guard let tiles else { return plain }
+        return TileNames.apply(
+            SpeakerAttributionResult(segments: plain, speakers: []),
+            turns: [], tiles: tiles, offset: Double(offsetMs) / 1000
+        ).segments
     }
 
     private static func unattributed(
@@ -385,6 +415,8 @@ struct Transcript: Codable {
             let profile_id: String?
             let match_distance: Float?
             let match_margin: Float?
+            /// The call tile (account or room) this voice mostly spoke from.
+            let call_tile: String?
 
             init(_ speaker: AttributedSpeaker) {
                 id = speaker.speakerID
@@ -393,6 +425,7 @@ struct Transcript: Codable {
                 profile_id = speaker.match?.profileID
                 match_distance = speaker.match?.distance
                 match_margin = speaker.match?.margin
+                call_tile = speaker.tile
             }
 
             init(_ speaker: Speaker, id: String, cluster_id: String, label: String) {
@@ -402,6 +435,7 @@ struct Transcript: Codable {
                 profile_id = speaker.profile_id
                 match_distance = speaker.match_distance
                 match_margin = speaker.match_margin
+                call_tile = speaker.call_tile
             }
         }
 

@@ -53,6 +53,8 @@ final class RecordingSession {
     nonisolated static let systemSilenceRebuildMs = 30_000
     private var systemCarriedSignal = false
     private var systemSilenceHandled = false
+    /// Session time of the newest audible buffer on any track.
+    private var lastAudibleMs = 0
 
     /// Per-track lifecycle: the recorder, its health machine, and the
     /// segments recorded so far. Reference type so tick can mutate in place.
@@ -199,13 +201,18 @@ final class RecordingSession {
                 performRestart(track)
             }
             guard track.machine != nil else { continue }
-            if let command = track.machine!.tick(nowMs: now, telemetry: track.recorder.telemetry()) {
+            let telemetry = track.recorder.telemetry()
+            if let audible = telemetry.lastAudibleMs { lastAudibleMs = max(lastAudibleMs, audible) }
+            if let command = track.machine!.tick(nowMs: now, telemetry: telemetry) {
                 execute(command, on: track)
             }
         }
         checkSystemSilence(nowMs: now)
         publishStatus()
     }
+
+    /// How long both tracks have been below the audible level.
+    func quietMs() -> Int { nowMs() - lastAudibleMs }
 
     /// Pure decision for the mid-call system silence check.
     nonisolated static func systemWentSilent(

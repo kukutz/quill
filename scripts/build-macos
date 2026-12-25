@@ -5,4 +5,14 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(dirname -- "$script_dir")
 
 cd "$repo_root/macos"
-exec swift build -c release "$@"
+swift build -c release "$@"
+
+# Sign with a stable local identity when there is one, so macOS privacy
+# grants (Accessibility for Zoom speaker names) survive rebuilds; an ad-hoc
+# signature changes with every build and the grant is lost.
+identity=${QUILL_SIGN_IDENTITY:-quill local signing}
+if security find-certificate -c "$identity" >/dev/null 2>&1; then
+    codesign -f -s "$identity" --identifier quill .build/release/quill
+else
+    echo "build-macos: no \"$identity\" certificate; binary stays ad-hoc signed" >&2
+fi

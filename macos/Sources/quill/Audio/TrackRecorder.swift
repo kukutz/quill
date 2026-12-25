@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -138,13 +139,15 @@ final class SegmentFile: @unchecked Sendable {
             return message
         }
         let durationMs = frames * 1000 / Int(buffer.format.sampleRate)
+        let peak = Self.peak(buffer)
         let startMs = hostTime.map { clock.millis(atHostTime: $0) } ?? max(0, clock.nowMs() - durationMs)
         telemetry.recordWrite(
             nowMs: clock.nowMs(),
             bufferEndMs: startMs + durationMs,
             frames: frames,
             durationMs: durationMs,
-            allZero: Self.isAllZero(buffer)
+            allZero: peak == 0,
+            audible: peak >= TrackTelemetry.audiblePeak
         )
         return nil
     }
@@ -172,10 +175,10 @@ final class SegmentFile: @unchecked Sendable {
         )
     }
 
-    /// Exact-zero check for the silence diagnostic. Early-exits on the first
-    /// non-zero sample, so voiced audio costs almost nothing.
-    private static func isAllZero(_ buffer: AVAudioPCMBuffer) -> Bool {
-        guard let channels = buffer.floatChannelData else { return false }
+    /// Largest absolute sample across channels (0 means exact digital
+    /// silence). vDSP keeps this cheap enough for the capture callback.
+    static func peak(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let channels = buffer.floatChannelData else { return 1 }
         let frames = Int(buffer.frameLength)
         // Interleaved buffers expose one pointer covering every channel.
         let planes = buffer.format.isInterleaved ? 1 : Int(buffer.format.channelCount)
@@ -183,12 +186,12 @@ final class SegmentFile: @unchecked Sendable {
             buffer.format.isInterleaved
             ? frames * Int(buffer.format.channelCount)
             : frames
+        var peak: Float = 0
         for plane in 0..<planes {
-            let data = channels[plane]
-            for i in 0..<samplesPerPlane where data[i] != 0 {
-                return false
-            }
+            var planePeak: Float = 0
+            vDSP_maxmgv(channels[plane], 1, &planePeak, vDSP_Length(samplesPerPlane))
+            peak = max(peak, planePeak)
         }
-        return true
+        return peak
     }
 }

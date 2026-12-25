@@ -82,8 +82,8 @@ enum DoctorReport {
 
     /// Never discover a missing model after an important meeting: report
     /// whether the configured engine's models are already on disk. Checking
-    /// the engine the config actually selects, so switching to whisper
-    /// doesn't leave doctor reporting on a parakeet cache nobody will use.
+    /// the engine the config actually selects, so doctor
+    /// doesn't report on a cache nobody will use.
     static func checkTranscription() -> Check {
         guard Config.transcriptionEnabled() else {
             return Check(
@@ -95,7 +95,17 @@ enum DoctorReport {
         let downloadsOnFirstUse =
             "downloads automatically on first transcription — record a short test session while online"
 
-        if Config.transcriptionEngine() == "whisper" {
+        if Config.transcriptionEngine() == "gigaam" {
+            let missing = GigaAM.missingFiles()
+            return Check(
+                name: "transcription",
+                status: missing.isEmpty
+                    ? .ok : .warn("gigaam files missing: \(missing.joined(separator: ", ")) — whisper is used instead"),
+                remediation: missing.isEmpty
+                    ? nil : "download them in Settings → Transcription, or run: quill setup-gigaam"
+            )
+        }
+        if Config.transcriptionEngine() != "parakeet" {
             let selected = WhisperEngine.configuredModel()
             let folder = WhisperEngine.modelStore
                 .appendingPathComponent("models/argmaxinc/whisperkit-coreml", isDirectory: true)

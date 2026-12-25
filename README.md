@@ -4,6 +4,19 @@
 
 A fully local meeting recorder and transcriber. Quill records your mic and the call's audio as separate tracks, transcribes them on-device, and writes a timestamped `me` / `them` transcript. Nothing leaves the machine, unless you turn on the optional assistant and give it a server to ask.
 
+## What's new in this fork
+
+Compared with the [original quill](https://github.com/digimata/quill):
+
+- **Calls record themselves**: Zoom and the Yandex Telemost app, from joining to leaving.
+- **Who said what**: remote voices are told apart and named, from the call window or from voices you saved.
+- **Live transcript** in a window during the meeting, and an optional assistant that answers "what was just said?" through a server you choose.
+- **Your choice of speech model**: Whisper by default, GigaAM for Russian, Parakeet for speed, or a Whisper model of your own.
+- **Headphones no longer take over the microphone**, and a forgotten recording stops by itself.
+- **A Settings window** for the main options, in English and Russian.
+
+Whatever watches calls, changes the microphone, stops a recording by itself or sends text to a server is off until you turn it on. The full list is in the [changelog](CHANGELOG.md).
+
 ## 1. Install
 
 ```sh
@@ -22,7 +35,7 @@ Requires macOS 15+. Apple Silicon is recommended for transcription speed.
 
 See the [macOS documentation](macos/README.md) for configuration, the CLI, and troubleshooting.
 
-Most of what quill can do is off until you turn it on in **Settings…**: recording calls by itself, telling speakers apart and naming them, a live transcript, and more.
+Turn on what you need in **Settings…** in the same menu.
 
 **Setting it up with an AI agent?** Point it at [AGENTS.md](AGENTS.md): what to turn on to get the most out of quill, with a ready config.
 

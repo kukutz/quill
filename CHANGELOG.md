@@ -4,7 +4,8 @@
 
 - **Changed default:** recordings are transcribed with Whisper instead of
   Parakeet. Set `transcription.engine` to `"parakeet"` to keep the old one.
-- Added a Settings window for everything in `config.json`, in English or Russian.
+- Added a Settings window for the main options in `config.json`, in English or
+  Russian.
 - Added GigaAM v4 as an engine for Russian, with a checked one-step download
   (Settings or `quill setup-gigaam`).
 - Added more Whisper and Parakeet models to choose from, and Whisper models of
@@ -17,6 +18,8 @@
   the final transcript, and splitting of back-to-back Zoom meetings (opt-in).
 - Added limits for forgotten manual recordings (opt-in), and a clean stop
   before the disk runs out.
+- Added [AGENTS.md](AGENTS.md): what an AI agent should turn on when it sets quill
+  up for you.
 - With a preferred microphone set, a Bluetooth headset mic is never recorded from.
 
 ## 0.1.3 - 2026-08-04

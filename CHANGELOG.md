@@ -7,6 +7,9 @@
 - Added a Settings window for everything in `config.json`, in English or Russian.
 - Added GigaAM v4 as an engine for Russian, with a checked one-step download
   (Settings or `quill setup-gigaam`).
+- Added more Whisper and Parakeet models to choose from, and Whisper models of
+  your own from a folder or Hugging Face.
+- Added a list of saved voices to Settings, to rename or delete them.
 - Added a live transcript window with voice labels (opt-in).
 - Added an assistant that answers questions about the meeting through a server
   you configure (opt-in, no default server).

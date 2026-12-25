@@ -2,7 +2,7 @@
 
 # quill
 
-A fully local meeting recorder and transcriber. Quill records your mic and the call's audio as separate tracks, transcribes them on-device, and writes a timestamped `me` / `them` transcript. Nothing leaves the machine.
+A fully local meeting recorder and transcriber. Quill records your mic and the call's audio as separate tracks, transcribes them on-device, and writes a timestamped `me` / `them` transcript. Nothing leaves the machine, unless you turn on the optional assistant and give it a server to ask.
 
 ## 1. Install
 
@@ -21,6 +21,10 @@ Requires macOS 15+. Apple Silicon is recommended for transcription speed.
 3. The transcript lands in `~/Recordings/<yyyy.MM.dd-HHmm>/transcript.md`, next to the audio.
 
 See the [macOS documentation](macos/README.md) for configuration, the CLI, and troubleshooting.
+
+Most of what quill can do is off until you turn it on in **Settings…**: recording calls by itself, telling speakers apart and naming them, a live transcript, and more.
+
+**Setting it up with an AI agent?** Point it at [AGENTS.md](AGENTS.md): what to turn on to get the most out of quill, with a ready config.
 
 ## 3. Platforms
 

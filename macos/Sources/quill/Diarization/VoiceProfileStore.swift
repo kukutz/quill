@@ -37,6 +37,7 @@ enum VoiceLibraryError: Error, CustomStringConvertible {
     case incompatibleModel(String)
     case invalidEmbedding
     case emptyName
+    case nameTaken(String)
 
     var description: String {
         switch self {
@@ -45,6 +46,8 @@ enum VoiceLibraryError: Error, CustomStringConvertible {
             return "voice library uses incompatible model \(model)"
         case .invalidEmbedding: return "voice sample did not produce a valid 256D embedding"
         case .emptyName: return "voice profile name must not be empty"
+        case .nameTaken(let name):
+            return tr("there is already a voice named \(name)", "голос с именем «\(name)» уже есть")
         }
     }
 }
@@ -139,6 +142,30 @@ struct VoiceProfileStore {
         guard library.profiles.count != before else { return false }
         try save(library)
         return true
+    }
+
+    /// Give the profile another name; the name of another profile is refused,
+    /// as merging two voices can't be undone.
+    func rename(id: String, to rawName: String) throws {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw VoiceLibraryError.emptyName }
+        var library = try load()
+        guard let index = library.profiles.firstIndex(where: { $0.id == id }) else { return }
+        let taken = library.profiles.contains {
+            $0.id != id && $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+        guard !taken else { throw VoiceLibraryError.nameTaken(name) }
+        library.profiles[index].name = name
+        library.profiles[index].updatedAt = Date()
+        try save(library)
+    }
+
+    /// Delete one profile by its id alone: `remove` also takes a name, and one
+    /// person's name can be another profile's id.
+    func remove(id: String) throws {
+        var library = try load()
+        library.profiles.removeAll { $0.id == id }
+        try save(library)
     }
 
     private func save(_ library: VoiceLibrary) throws {

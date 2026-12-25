@@ -85,14 +85,16 @@ already written is still readable.
 
 **Settings…** in the menu covers the options below and writes them to
 `~/.config/quill/config.json` as you change them; editing the file by hand
-works just as well, and keys quill doesn't know are kept. Changes apply at
-once. Those that rebuild the live window, the hotkey, the call monitor or the
-microphone guard wait for the current recording or call to end.
+works too, and keys quill doesn't know are kept. Changes made in the window
+apply at once; after editing the file, restart quill. Those that rebuild the live window, the hotkey, the call monitor or the
+microphone guard wait for the current recording or call to end. The *Voices*
+tab also lists the saved voices, to rename or delete.
 
 Out of the box quill records when you click and transcribes with Whisper.
 Everything that watches calls, reads the screen, takes names, changes the
 microphone, stops a recording by itself or sends text to a server is off until you
-turn it on.
+turn it on. An AI agent setting quill up for you will find what to turn on in
+[AGENTS.md](../AGENTS.md).
 
 ## Capture recovery
 
@@ -128,13 +130,13 @@ the tail or an unrecovered stall).
 
 ## Transcription
 
-Built in, on-device, automatic. Pick the engine in Settings → Transcription or
-with `transcription.engine`:
+Built in, on-device, automatic. Pick the model in Settings → Transcription, or
+set `transcription.engine` and `transcription.model`:
 
 | Engine | Languages | Speed | Setup |
 |---|---|---|---|
 | `"whisper"` (default) | about 100 | about 6 minutes per hour of audio | downloads 1.6 GB on first use |
-| `"parakeet"` | 25 European ones and Japanese | about 20 seconds per hour | downloads 600 MB on first use |
+| `"parakeet"` | 25 European ones | about 20 seconds per hour | downloads 500 MB on first use |
 | `"gigaam"` | Russian only | about 1.5 minutes per hour | one button or command, 1 GB |
 
 `quill doctor` tells you whether the chosen engine's model is already there, so
@@ -152,11 +154,29 @@ on next launch (the filesystem is the queue: a session with `meta.json` but no
 The default, via [WhisperKit](https://github.com/argmaxinc/WhisperKit).
 `transcription.model` selects the checkpoint:
 
-| Value | Approximate download | Trade-off |
+| Value | Download | |
 |---|---:|---|
 | `"large-v3-turbo"` | 1.6 GB | default; best speed/accuracy balance |
-| `"large-v3"` | 3.1 GB | full model; first choice when accuracy matters most |
-| `"large-v2"` | 3.1 GB | full previous generation; useful for A/B evaluation |
+| `"large-v3-turbo-626mb"` | 0.6 GB | the same, compressed |
+| `"large-v3"` | 3.1 GB | full model; when accuracy matters most |
+| `"large-v3-947mb"` | 0.9 GB | the same, compressed |
+| `"large-v2"` | 3.1 GB | full previous generation |
+| `"medium"`, `"small"`, `"base"`, `"tiny"` | 1.5, 0.5, 0.15, 0.08 GB | smaller and faster, more mistakes |
+| `"distil-large-v3"` | 1.5 GB | English only |
+
+Any other Whisper model converted to Core ML for WhisperKit (for example with
+[whisperkittools](https://github.com/argmaxinc/whisperkittools)) works by its
+address, in Settings under "My own Whisper model…" or as the value itself:
+
+- `"openai_whisper-small.en"` — a folder of
+  [argmaxinc/whisperkit-coreml](https://huggingface.co/argmaxinc/whisperkit-coreml);
+- `"owner/repository/folder"` — a folder of another Hugging Face repository;
+- `"~/models/my-whisper"` — a folder on this Mac with `MelSpectrogram`,
+  `AudioEncoder` and `TextDecoder`.
+
+Take models only from people you trust. If such a model can't be loaded, the
+transcription fails with a notification and the recording stays; choose another
+model and run `quill reprocess <session>`.
 
 The default large-v3-turbo is roughly 20x slower than parakeet (about six
 minutes for a one-hour meeting, against twenty seconds) and meaningfully
@@ -185,8 +205,16 @@ that the model for the currently selected engine is already cached.
 Set `transcription.engine` to `"parakeet"` for Parakeet TDT 0.6B v3 via
 [FluidAudio](https://github.com/FluidInference/FluidAudio)'s Core ML port: much
 faster than Whisper and less accurate, above all on non-English speech. v3
-detects the spoken language on its own. Set `transcription.model` to `"v2"` for
-the English-only model, which has marginally higher recall on English.
+detects the spoken language on its own. `transcription.model` selects another
+version:
+
+| Value | Model | Languages | Download |
+|---|---|---|---:|
+| `"v3"` | Parakeet TDT 0.6B v3 (NVIDIA), default | 25 European | 0.5 GB |
+| `"ultra"` | Parakeet Ultra (Moondream), more accurate than v3 by [FluidAudio's figures](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/ASR/ParakeetUltra.md) | 25 European | 0.6 GB |
+| `"redux"` | Parakeet Redux (Moondream), the smallest | 25 European | 0.2 GB |
+| `"v2"` | Parakeet TDT 0.6B v2 (NVIDIA), marginally higher recall on English | English | 0.5 GB |
+| `"bark3"` | Underdog Bark 3.0 (Conway Research), verbatim | English | 0.4 GB |
 
 ### GigaAM
 
@@ -268,7 +296,7 @@ unless it is a very close one.
 Voiceprints are biometric data. Quill stores only 256-dimensional embeddings,
 not copied audio, in
 `~/Library/Application Support/quill/voiceprints.json`, written owner-only
-(`0600`). They never leave the machine and are deleted with `voices remove`.
+(`0600`). They never leave the machine and are deleted with `voices remove` or in Settings → Voices.
 Overlapping speech is still mixed audio: diarization says who spoke when, but
 does not physically separate two simultaneous voices.
 
@@ -306,10 +334,8 @@ Optional, at `~/.config/quill/config.json`:
 - `transcription.engine` — `"whisper"` (default), `"parakeet"` (faster, less
   accurate) or `"gigaam"` (Russian only, see above). An unrecognized value
   warns and falls back to whisper.
-- `transcription.model` — for whisper: `"large-v3-turbo"` (default),
-  `"large-v3"`, or `"large-v2"`. For parakeet, the model version: `"v3"`
-  (default, multilingual, self-detecting) or `"v2"` (English-only, marginally
-  higher recall on English). An unrecognized value warns and falls back
+- `transcription.model` — a value from the [Whisper](#whisper) or
+  [Parakeet](#parakeet) table, or the address of a Whisper model of your own. An unrecognized value warns and falls back
   to the selected engine's default (`v3` for parakeet, `large-v3-turbo` for
   whisper). `transcript.json` records the concrete model used.
 - `transcription.language` — force the spoken language for whisper (`"pt"`,
@@ -436,7 +462,7 @@ name), so later live windows and offline transcripts recognise it. Only clean
 speech counts: the 70% of the voice's utterances nearest its centre and within
 cosine distance 0.4; at least 20 s of it is needed, otherwise the title bar
 says how much there is and you can click again later. Undo with
-`quill voices remove <name>`. `"remember_voices": true`
+`quill voices remove <name>` or in Settings → Voices. `"remember_voices": true`
 under `live` ticks that box beforehand; `"speakers": false` turns voice labels
 off.
 

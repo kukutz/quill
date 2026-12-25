@@ -46,12 +46,15 @@ struct ConfigFile {
     func chooseEngine(_ engine: String) throws {
         try set("transcription.engine", to: engine)
         let model = (try read()["transcription"] as? [String: Any])?["model"] as? String
-        if let model, !(Self.models[engine] ?? []).contains(model) { try set("transcription.model", to: nil) }
+        if let model, !SpeechModel.accepts(engine: engine, value: model) { try set("transcription.model", to: nil) }
     }
 
-    static let models = [
-        "whisper": WhisperEngine.Model.allCases.map(\.rawValue), "parakeet": ["v3", "v2"],
-    ]
+    /// Switch the engine and its model together; an empty value means the
+    /// engine's default.
+    func chooseModel(engine: String, value: String) throws {
+        try set("transcription.engine", to: engine)
+        try set("transcription.model", to: value.isEmpty ? nil : value)
+    }
 
     static func setting(_ json: [String: Any], _ path: ArraySlice<String>, to value: Any?) -> [String: Any] {
         guard let key = path.first else { return json }

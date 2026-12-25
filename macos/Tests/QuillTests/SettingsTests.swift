@@ -116,6 +116,13 @@ struct ConfigFileTests {
             try ConfigFile().set("transcription.model", to: "large-v3")
             try ConfigFile().chooseEngine("whisper")
             #expect(Config.transcriptionModel() == "large-v3")
+            // A model of one's own stays too, until another engine is chosen.
+            try ConfigFile().set("transcription.model", to: "/models/mine")
+            try ConfigFile().chooseEngine("whisper")
+            #expect(Config.transcriptionModel() == "/models/mine")
+            try ConfigFile().chooseModel(engine: "gigaam", value: "")
+            #expect(Config.transcriptionEngine() == "gigaam")
+            #expect(Config.transcriptionModel() == nil)
         }
     }
 }
@@ -202,6 +209,29 @@ struct GigaAMInstallerTests {
 @Suite("Settings window")
 @MainActor
 struct SettingsWindowTests {
+    /// Never the real library: its names would end up in the pictures.
+    private func library(_ config: URL) -> VoiceProfileStore {
+        VoiceProfileStore(url: config.deletingLastPathComponent().appendingPathComponent("voices/voiceprints.json"))
+    }
+
+    @Test func listsRenamesAndDeletesSavedVoices() throws {
+        try withConfig { url in
+            let library = library(url)
+            let anna = try library.add(name: "Anna", embeddings: [[Float](repeating: 1, count: 256)])
+            try library.add(name: "Boris", embeddings: [[Float](repeating: -1, count: 256)])
+            let store = SettingsStore(file: ConfigFile(url: url), library: library)
+            store.refresh()
+            #expect(store.voices.map(\.name) == ["Anna", "Boris"])
+            store.renameVoice(anna.id, to: "boris")
+            #expect(store.problem != nil)
+            store.renameVoice(anna.id, to: "Clara")
+            #expect(store.problem == nil)
+            #expect(store.voices.map(\.name) == ["Boris", "Clara"])
+            store.removeVoice(anna.id)
+            #expect(try library.load().profiles.map(\.name) == ["Boris"])
+        }
+    }
+
     @Test func namesAreSplitByComma() {
         #expect(SettingsView.list(" Ann,  Annie ,") == ["Ann", "Annie"])
         #expect(SettingsView.list("  ") == nil)
@@ -209,7 +239,7 @@ struct SettingsWindowTests {
 
     @Test func aSwitchWritesTheFile() throws {
         try withConfig { url in
-            let store = SettingsStore(file: ConfigFile(url: url))
+            let store = SettingsStore(file: ConfigFile(url: url), library: library(url))
             var changes = 0
             store.onChange = { changes += 1 }
             let live = store.binding("live.enabled", Config.liveEnabled)
@@ -230,13 +260,20 @@ struct SettingsWindowTests {
         let everything = """
             {"auto_record": {"zoom": true}, "call_names": {"enabled": true, "my_name": "Ann Lee"},
              "live": {"enabled": true, "assist": {"enabled": true, "endpoint": "https://example.com/v1/chat/completions"}},
-             "diarization": {"enabled": true}, "auto_stop": {"silence_minutes": 15}, "transcription": {"engine": "gigaam"}}
+             "diarization": {"enabled": true}, "auto_stop": {"silence_minutes": 15}, "transcription": {"engine": "gigaam"},
+             "preferred_input": "built-in"}
             """
-        for (state, json) in [("defaults", "{}"), ("all", everything)] {
+        let own = #"{"transcription": {"model": "someone/their-models/whisper-fine-tuned"}}"#
+        for (state, json) in [("defaults", "{}"), ("all", everything), ("own", own)] {
             try withConfig(json) { url in
+                if state == "all" {
+                    try library(url).add(name: "Anna", embeddings: [[Float](repeating: 1, count: 256)])
+                    try library(url).add(name: "Boris", embeddings: [[Float](repeating: -1, count: 256)])
+                }
                 try UILanguage.$forced.withValue(language) {
                     for pane in SettingsView.Pane.allCases {
-                        let store = SettingsStore(file: ConfigFile(url: url))
+                        let store = SettingsStore(file: ConfigFile(url: url), library: library(url))
+                        store.refresh()
                         let view = NSHostingView(rootView: SettingsView(store: store, pane: pane))
                         let window = NSWindow(
                             contentRect: NSRect(x: 0, y: 0, width: 620, height: 760), styleMask: [.titled], backing: .buffered,

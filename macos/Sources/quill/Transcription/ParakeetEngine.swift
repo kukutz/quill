@@ -3,13 +3,14 @@ import FluidAudio
 import Foundation
 
 /// Parakeet TDT 0.6B via FluidAudio's Core ML port. Models download once into
-/// FluidAudio's managed cache (~600 MB); after that, transcription runs
+/// FluidAudio's managed cache (~500 MB); after that, transcription runs
 /// entirely on-device at roughly 20 seconds per hour of audio on Apple
 /// Silicon.
 ///
-/// Two model versions, selected with `transcription.model`: v3 is multilingual
-/// (25 European languages plus Japanese) and detects the spoken language
-/// itself; v2 is English-only with marginally higher recall on English.
+/// Versions, selected with `transcription.model`: v3 is multilingual (25
+/// European languages) and detects the spoken language itself, v2 is
+/// English-only with marginally higher recall on English, and the rest of
+/// `SpeechModel.parakeet` are other teams' post-trainings of v3.
 actor ParakeetEngine: TranscriptionEngine {
     enum EngineError: Error, CustomStringConvertible {
         case notPrepared
@@ -28,16 +29,13 @@ actor ParakeetEngine: TranscriptionEngine {
     /// The configured model version, warning and falling back rather than
     /// silently transcribing with one the user didn't ask for. Shared with
     /// `quill doctor` so the cache check can't drift from what we download.
-    static func configuredVersion() -> AsrModelVersion {
-        switch Config.transcriptionModel() {
-        case nil, "v3": return .v3
-        case "v2": return .v2
-        case let other?:
-            FileHandle.standardError.write(Data(
-                "warning: unknown parakeet model \"\(other)\" — using v3\n".utf8
-            ))
-            return .v3
-        }
+    static func configuredModel() -> SpeechModel {
+        let configured = Config.transcriptionModel()
+        if let model = SpeechModel.listed(engine: "parakeet", value: configured) { return model }
+        FileHandle.standardError.write(Data(
+            "warning: unknown parakeet model \"\(configured ?? "")\" — using v3\n".utf8
+        ))
+        return SpeechModel.parakeet[0]
     }
 
     nonisolated let name = "parakeet"
@@ -46,11 +44,14 @@ actor ParakeetEngine: TranscriptionEngine {
 
     private var manager: AsrManager?
 
-    init(version: AsrModelVersion = ParakeetEngine.configuredVersion()) {
-        self.version = version
-        self.model = version == .v2
-            ? "parakeet-tdt-0.6b-v2-coreml"
-            : "parakeet-tdt-0.6b-v3-coreml"
+    init(model: SpeechModel = ParakeetEngine.configuredModel()) {
+        version = model.parakeetVersion
+        self.model =
+            switch model.value {
+            case "v2", "v3": "parakeet-tdt-0.6b-\(model.value)-coreml"
+            case "bark3": "bark-3.0-coreml"
+            default: "parakeet-\(model.value)-coreml"
+            }
     }
 
     func prepare() async throws {

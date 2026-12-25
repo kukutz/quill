@@ -75,10 +75,9 @@ enum Config {
     /// Configured model for the engine, or nil when unset — each engine
     /// applies its own default, so the value is interpreted in the context of
     /// `transcription.engine`.
-    /// For parakeet: "v3" (multilingual, default) or "v2" (English-only,
-    /// marginally higher recall on English). For whisper: "large-v3-turbo"
-    /// (default), "large-v3", or "large-v2". Engines warn and fall back for
-    /// anything they don't recognize.
+    /// The values are in `SpeechModel`; whisper also takes the address of any
+    /// model converted for WhisperKit (see `WhisperSource`). Engines warn and
+    /// fall back for anything they don't recognize.
     static func transcriptionModel() -> String? {
         guard let model = transcription()?["model"] as? String, !model.isEmpty else { return nil }
         return model

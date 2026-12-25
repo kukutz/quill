@@ -68,14 +68,18 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var install = Install.idle
     @Published private(set) var tokenStored = false
     @Published private(set) var microphones: [String] = []
+    @Published private(set) var voices: [VoiceProfile] = []
     /// Bumped to redraw: the values themselves are read from `Config`, which
     /// also knows the defaults.
     @Published private var revision = 0
     private var installing: Task<Void, Never>?
     private let file: ConfigFile
+    private let library: VoiceProfileStore
     var onChange: (() -> Void)?
 
-    init(file: ConfigFile = ConfigFile()) { self.file = file }
+    init(file: ConfigFile = ConfigFile(), library: VoiceProfileStore = VoiceProfileStore()) {
+        (self.file, self.library) = (file, library)
+    }
 
     func refresh() {
         do {
@@ -86,12 +90,37 @@ final class SettingsStore: ObservableObject {
         }
         microphones = PreferredInputGuard.inputDevices().filter { !$0.isBuiltIn }.map(\.name)
         tokenStored = AssistToken.isStored()
+        loadVoices()
         revision += 1
+    }
+
+    private func loadVoices() {
+        do {
+            voices = try library.load().profiles.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        } catch {
+            voices = []
+            problem = "\(error)"
+        }
+    }
+
+    func renameVoice(_ id: String, to name: String) { editVoices { try $0.rename(id: id, to: name) } }
+
+    func removeVoice(_ id: String) { editVoices { try $0.remove(id: id) } }
+
+    private func editVoices(_ change: (VoiceProfileStore) throws -> Void) {
+        do {
+            problem = nil
+            try change(library)
+        } catch {
+            problem = "\(error)"
+            return
+        }
+        loadVoices()
     }
 
     func set(_ path: String, _ value: Any?) { edit { try $0.set(path, to: value) } }
 
-    func chooseEngine(_ engine: String) { edit { try $0.chooseEngine(engine) } }
+    func chooseModel(engine: String, value: String) { edit { try $0.chooseModel(engine: engine, value: value) } }
 
     private func edit(_ change: (ConfigFile) throws -> Void) {
         do {
@@ -147,13 +176,14 @@ final class SettingsStore: ObservableObject {
 
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general, transcription, calls, live, assistant
+        case general, transcription, voices, calls, live, assistant
         var id: Self { self }
 
         var title: String {
             switch self {
             case .general: tr("General", "Основные")
             case .transcription: tr("Transcription", "Расшифровка")
+            case .voices: tr("Voices", "Голоса")
             case .calls: tr("Calls", "Звонки")
             case .live: tr("Live", "Вживую")
             case .assistant: tr("Assistant", "Помощник")
@@ -164,6 +194,7 @@ struct SettingsView: View {
             switch self {
             case .general: "gearshape"
             case .transcription: "text.quote"
+            case .voices: "person.wave.2"
             case .calls: "phone"
             case .live: "captions.bubble"
             case .assistant: "sparkles"
@@ -173,6 +204,12 @@ struct SettingsView: View {
 
     @ObservedObject var store: SettingsStore
     @State var pane = Pane.general
+    /// "My own model" is picked but has no address yet.
+    @State private var addingModel = false
+    @State private var modelProblem: String?
+    @State private var renaming: VoiceProfile?
+    @State private var newName = ""
+    @State private var deleting: VoiceProfile?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -188,6 +225,7 @@ struct SettingsView: View {
                 switch pane {
                 case .general: general
                 case .transcription: transcription
+                case .voices: voices
                 case .calls: calls
                 case .live: live
                 case .assistant: assistant
@@ -230,10 +268,18 @@ struct SettingsView: View {
             }
         }
         Section {
-            Picker(tr("Keep as the Mac's microphone", "Держать микрофоном Mac"), selection: microphone) {
-                Text(tr("Don't change", "Не менять")).tag("")
-                Text(tr("Built-in", "Встроенный")).tag("built-in")
-                ForEach(microphoneNames, id: \.self) { Text(verbatim: $0).tag($0) }
+            Toggle(isOn: Binding(get: { !microphone.wrappedValue.isEmpty }, set: { microphone.wrappedValue = $0 ? "built-in" : "" })) {
+                Text(tr("Don't let headphones switch the microphone", "Не давать наушникам переключать микрофон"))
+                Text(
+                    tr(
+                        "When headphones connect, the Mac switches to their microphone. On: quill switches it back to the one chosen here and never records from a Bluetooth headset. Off: quill leaves the microphone alone and records from the one selected in System Settings.",
+                        "Когда подключаются наушники, Mac сам переходит на их микрофон. Включено: quill сразу возвращает микрофон, выбранный здесь, и никогда не пишет с Bluetooth-гарнитуры. Выключено: quill ничего не переключает и пишет с того микрофона, который выбран в Системных настройках."))
+            }
+            if !microphone.wrappedValue.isEmpty {
+                Picker(tr("Microphone to use", "Какой микрофон использовать"), selection: microphone) {
+                    Text(tr("Built into the Mac", "Встроенный в Mac")).tag("built-in")
+                    ForEach(microphoneNames, id: \.self) { Text(verbatim: $0).tag($0) }
+                }
             }
             Toggle(isOn: store.binding("mic_voice_processing", Config.micVoiceProcessing)) {
                 Text(tr("Cancel echo from the speakers", "Убирать эхо от колонок"))
@@ -241,11 +287,6 @@ struct SettingsView: View {
             }
         } header: {
             Text(tr("Microphone", "Микрофон"))
-        } footer: {
-            note(
-                tr(
-                    "Headphones switch the Mac to their own mic when they connect. With a microphone chosen here, quill switches it back and never records from a Bluetooth headset.",
-                    "Наушники при подключении переключают Mac на свой микрофон. Если выбрать микрофон здесь, quill вернёт его и не будет писать с Bluetooth-гарнитуры."))
         }
         Section(tr("Forgotten recordings", "Забытые записи")) {
             limit(
@@ -297,25 +338,37 @@ struct SettingsView: View {
 
     @ViewBuilder private var transcription: some View {
         let engine = Config.transcriptionEngine()
+        let value = Config.transcriptionModel()
+        let listed = SpeechModel.listed(engine: engine, value: value)
+        let own = addingModel || (listed == nil && engine == "whisper")
         Section {
             Toggle(
                 tr("Transcribe recordings", "Расшифровывать записи"),
                 isOn: store.binding("transcription.enabled", Config.transcriptionEnabled))
-            Picker(
-                tr("Engine", "Модель"),
-                selection: Binding(get: { engine }, set: { store.chooseEngine($0) })
-            ) {
-                Text(tr("Whisper — any language", "Whisper — любой язык")).tag("whisper")
-                Text(tr("Parakeet — faster, less accurate", "Parakeet — быстрее, но менее точная")).tag("parakeet")
-                Text(tr("GigaAM — Russian only", "GigaAM — только русский")).tag("gigaam")
-                if !["whisper", "parakeet", "gigaam"].contains(engine) { Text(verbatim: engine).tag(engine) }
-            }
-            if let models = ConfigFile.models[engine] {
-                Picker(tr("Version", "Версия"), selection: store.binding("transcription.model") { Config.transcriptionModel() ?? models[0] }) {
-                    ForEach(models, id: \.self) { model in
-                        Text(verbatim: WhisperEngine.Model(rawValue: model).map { "\(model) (\($0.approximateDownload))" } ?? model)
-                            .tag(model)
+            Picker(tr("Model", "Модель"), selection: modelChoice(own ? Self.ownModel : listed?.id ?? "")) {
+                if !own, listed == nil {
+                    Text(verbatim: [engine, value ?? ""].joined(separator: " ") + tr(" (unknown)", " (неизвестная)")).tag("")
+                }
+                Section(tr("Recommended", "Рекомендуем")) {
+                    ForEach(SpeechModel.all.filter { $0.recommendedFor != nil }) { model in
+                        Text(verbatim: "\(model.title) — \(model.recommendedFor ?? "")").tag(model.id)
                     }
+                }
+                models("Whisper", SpeechModel.whisper)
+                models("Parakeet", SpeechModel.parakeet)
+                Section {
+                    Text(tr("My own Whisper model…", "Своя модель Whisper…")).tag(Self.ownModel)
+                }
+            }
+            if own {
+                ownModelRows(value ?? "")
+            } else if let listed {
+                LabeledContent(tr("About it", "О модели"), value: about(listed))
+                if listed.languages == .english, let language = Config.transcriptionLanguage(), language != "en" {
+                    Label(
+                        tr("This model knows only English, and the meetings are set to “\(language)”.", "Эта модель знает только английский, а язык встреч — «\(language)»."),
+                        systemImage: "exclamationmark.triangle"
+                    ).foregroundStyle(.orange).font(.callout)
                 }
             }
             if engine != "gigaam" {
@@ -325,25 +378,162 @@ struct SettingsView: View {
                 ) { store.set("transcription.language", $0.isEmpty ? nil : $0.lowercased()) }
             }
         } footer: {
-            note(tr("Models run on this Mac. Whisper and Parakeet download themselves on first use.", "Модели работают на этом Mac. Whisper и Parakeet скачиваются сами при первом запуске."))
+            note(
+                tr(
+                    "Models run on this Mac. Whisper and Parakeet download themselves on first use.",
+                    "Модели работают на этом Mac. Whisper и Parakeet скачиваются сами при первом запуске."))
         }
-        gigaAM(chosen: engine == "gigaam")
+        if engine == "gigaam" { gigaAM }
+    }
+
+    private static let ownModel = "own"
+
+    private func models(_ title: String, _ models: [SpeechModel]) -> some View {
+        Section(tr("Other \(title)", "Другие \(title)")) {
+            ForEach(models.filter { $0.recommendedFor == nil }) { Text(verbatim: $0.title).tag($0.id) }
+        }
+    }
+
+    private func modelChoice(_ current: String) -> Binding<String> {
+        Binding { current } set: { id in
+            modelProblem = nil
+            addingModel = id == Self.ownModel
+            guard let model = SpeechModel.all.first(where: { $0.id == id }) else { return }
+            store.chooseModel(engine: model.engine, value: model.value)
+        }
+    }
+
+    private func about(_ model: SpeechModel) -> String {
+        model.languageNames + ", "
+            + (model.isDownloaded ? tr("downloaded", "скачана") : tr("not downloaded yet", "ещё не скачана"))
+    }
+
+    /// Fields for a model that isn't in the list.
+    @ViewBuilder private func ownModelRows(_ value: String) -> some View {
+        let source = SpeechModel.listed(engine: "whisper", value: value) == nil ? WhisperSource(address: value) : nil
+        TextRow(
+            tr("Folder or Hugging Face address", "Папка или адрес на Hugging Face"), value: source == nil ? "" : value,
+            prompt: tr("owner/repository/folder", "владелец/репозиторий/папка"), save: chooseOwnModel)
+        LabeledContent {
+            Button(tr("Choose a folder…", "Выбрать папку…"), action: chooseModelFolder)
+        } label: {
+            if let modelProblem {
+                Text(modelProblem).foregroundStyle(.red).font(.callout)
+            } else if let source {
+                if source.missingParts.isEmpty {
+                    Label(tr("The model is in place", "Модель на месте"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else if source.repo == nil {
+                    Text(Self.incomplete(source)).foregroundStyle(.red).font(.callout)
+                } else {
+                    Text(tr("Will be downloaded with the first transcription", "Скачается при первой расшифровке"))
+                }
+            } else {
+                Text(tr("Not chosen yet, the previous model works", "Пока не выбрана, работает прежняя"))
+            }
+        }
+        note(
+            tr(
+                "Any Whisper model converted to Core ML for WhisperKit: a folder with MelSpectrogram, AudioEncoder and TextDecoder. A folder name from argmaxinc/whisperkit-coreml works too, for example openai_whisper-small.en.",
+                "Подойдёт любая модель Whisper, переведённая в Core ML для WhisperKit: папка с MelSpectrogram, AudioEncoder и TextDecoder. Можно указать и имя папки из argmaxinc/whisperkit-coreml, например openai_whisper-small.en."))
+    }
+
+    private func chooseOwnModel(_ address: String) {
+        guard !address.isEmpty else { return }
+        guard let source = WhisperSource(address: address) else {
+            modelProblem = tr("Not a folder and not owner/repository/folder", "Это не папка и не владелец/репозиторий/папка")
+            return
+        }
+        guard source.repo != nil || source.missingParts.isEmpty else {
+            modelProblem = Self.incomplete(source)
+            return
+        }
+        modelProblem = nil
+        store.chooseModel(engine: "whisper", value: address)
+        addingModel = false
+    }
+
+    private static func incomplete(_ source: WhisperSource) -> String {
+        let missing = source.missingParts.joined(separator: ", ")
+        return tr("The folder has no \(missing)", "В папке нет \(missing)")
+    }
+
+    private func chooseModelFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        if panel.runModal() == .OK, let url = panel.url { chooseOwnModel(url.path) }
+    }
+
+    // MARK: Voices
+
+    @ViewBuilder private var voices: some View {
         Section {
             Toggle(tr("Tell remote speakers apart", "Различать собеседников"), isOn: store.binding("diarization.enabled", Config.diarizationEnabled))
             if Config.diarizationEnabled() {
-                Toggle(tr("Name voices saved before", "Подписывать знакомые голоса"), isOn: store.binding("diarization.identify_speakers", Config.speakerIdentificationEnabled))
+                Toggle(tr("Name the voices saved below", "Подписывать голоса из списка ниже"), isOn: store.binding("diarization.identify_speakers", Config.speakerIdentificationEnabled))
                 Stepper(value: store.binding("diarization.max_speakers", Config.diarizationMaxSpeakers), in: 2...20) {
                     LabeledContent(tr("Remote speakers at most", "Собеседников не больше"), value: "\(Config.diarizationMaxSpeakers())")
                 }
             }
         } header: {
-            Text(tr("Speakers", "Голоса"))
+            Text(tr("In transcripts", "В расшифровках"))
+        }
+        Section {
+            if store.voices.isEmpty {
+                Text(tr("No saved voices", "Сохранённых голосов нет")).foregroundStyle(.secondary)
+            }
+            ForEach(store.voices, id: \.id) { voice in
+                LabeledContent {
+                    Button(tr("Rename…", "Переименовать…")) {
+                        newName = voice.name
+                        renaming = voice
+                    }
+                    Button(tr("Delete…", "Удалить…")) { deleting = voice }
+                } label: {
+                    Text(verbatim: voice.name)
+                    Text(Self.details(voice))
+                }
+            }
+        } header: {
+            Text(tr("Saved voices", "Сохранённые голоса"))
+        } footer: {
+            note(
+                tr(
+                    "To save a voice, click its label in the live window, type the name and tick “Remember this voice”. The list keeps voiceprints, not sound. They are biometric data and never leave this Mac.",
+                    "Чтобы сохранить голос, нажмите на его подпись в живой расшифровке, введите имя и поставьте галочку «Запомнить голос». Здесь хранятся отпечатки голоса, а не звук. Это биометрия, она не покидает этот Mac."))
+        }
+        .alert(tr("Rename the voice", "Переименовать голос"), isPresented: shown($renaming), presenting: renaming) { voice in
+            TextField(tr("Name", "Имя"), text: $newName)
+            Button(tr("Rename", "Переименовать")) { store.renameVoice(voice.id, to: newName) }
+            Button(tr("Cancel", "Отмена"), role: .cancel) {}
+        } message: { _ in
+            Text(tr("Transcripts made earlier keep the old name.", "В уже готовых расшифровках останется прежнее имя."))
+        }
+        .confirmationDialog(
+            tr("Delete the voice “\(deleting?.name ?? "")”?", "Удалить голос «\(deleting?.name ?? "")»?"),
+            isPresented: shown($deleting), presenting: deleting
+        ) { voice in
+            Button(tr("Delete", "Удалить"), role: .destructive) { store.removeVoice(voice.id) }
+            Button(tr("Cancel", "Отмена"), role: .cancel) {}
+        } message: { _ in
+            Text(tr("quill will stop recognising it. This can't be undone.", "quill перестанет узнавать этот голос. Отменить удаление нельзя."))
         }
     }
 
-    @ViewBuilder private func gigaAM(chosen: Bool) -> some View {
-        let missing = GigaAMInstaller().missing
-        if chosen || !missing.isEmpty {
+    private func shown(_ voice: Binding<VoiceProfile?>) -> Binding<Bool> {
+        Binding(get: { voice.wrappedValue != nil }, set: { if !$0 { voice.wrappedValue = nil } })
+    }
+
+    static func details(_ voice: VoiceProfile) -> String {
+        let count = voice.embeddings.count
+        let date = voice.updatedAt.formatted(
+            .dateTime.day().month().year().locale(Locale(identifier: tr("en_GB", "ru_RU"))))
+        return tr("Samples: \(count), updated \(date)", "Образцов: \(count), обновлён \(date)")
+    }
+
+    /// The download, until the files are there.
+    @ViewBuilder private var gigaAM: some View {
+        if !GigaAMInstaller().missing.isEmpty {
             Section {
                 switch store.install {
                 case .running(let fraction):
@@ -352,23 +542,16 @@ struct SettingsView: View {
                         Button(tr("Cancel", "Отмена")) { store.cancelInstall() }
                     }
                 default:
-                    if missing.isEmpty {
-                        Label(tr("GigaAM is ready", "GigaAM готова"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        LabeledContent(tr("GigaAM isn't downloaded", "GigaAM не скачана")) {
-                            Button(tr("Download (\(size))", "Скачать (\(size))")) { store.installGigaAM() }
-                        }
+                    LabeledContent(tr("GigaAM isn't downloaded", "GigaAM не скачана")) {
+                        Button(tr("Download (\(size))", "Скачать (\(size))")) { store.installGigaAM() }
                     }
                     if case .failed(let why) = store.install { Text(why).foregroundStyle(.red).font(.callout) }
                 }
             } footer: {
-                if !missing.isEmpty {
-                    note(
-                        (chosen ? tr("Until then Whisper does the work. ", "Пока её нет, работает Whisper. ") : "")
-                            + tr(
-                                "The files come from Hugging Face and GitHub and are checked before use.",
-                                "Файлы берутся с Hugging Face и GitHub и проверяются перед использованием."))
-                }
+                note(
+                    tr(
+                        "Until then Whisper does the work. The files come from Hugging Face and GitHub and are checked before use.",
+                        "Пока её нет, работает Whisper. Файлы берутся с Hugging Face и GitHub и проверяются перед использованием."))
             }
         }
     }
@@ -443,13 +626,16 @@ struct SettingsView: View {
         Section {
             Toggle(isOn: store.binding("live.enabled", Config.liveEnabled)) {
                 Text(tr("Transcribe during the meeting", "Расшифровывать во время встречи"))
-                Text(tr("Works on this Mac. The first start downloads a model and takes a few minutes.", "Работает на этом Mac. При первом включении скачивается модель, это несколько минут."))
+                Text(
+                    tr(
+                        "Works on this Mac with NVIDIA's Nemotron 3.5 ASR Streaming Multilingual 0.6B. The first start downloads it (about 650 MB) and takes a few minutes.",
+                        "Работает на этом Mac, модель — Nemotron 3.5 ASR Streaming Multilingual 0.6B (NVIDIA). При первом включении она скачивается (около 650 МБ), это несколько минут."))
             }
             if Config.liveEnabled() {
                 Toggle(tr("Open the window when a recording starts", "Открывать окно с началом записи"), isOn: store.binding("live.show_window", Config.liveShowWindow))
                 Toggle(isOn: store.binding("live.refine", Config.liveRefine)) {
-                    Text(tr("Correct each line with the main engine", "Уточнять каждую реплику основной моделью"))
-                    Text(tr("More accurate; the model stays in memory during the recording.", "Точнее, но модель занимает память всю запись."))
+                    Text(tr("Correct each line with a more accurate model", "Уточнять каждую реплику более точной моделью"))
+                    Text(tr("GigaAM when it is chosen in Transcription, otherwise Whisper. It stays in memory during the recording.", "Это GigaAM, если она выбрана в «Расшифровке», иначе Whisper. Модель занимает память всю запись."))
                 }
                 TextRow(
                     tr("Language", "Язык"), value: Config.liveLanguageOverride() ?? "",

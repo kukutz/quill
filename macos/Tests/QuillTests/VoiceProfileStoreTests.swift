@@ -23,6 +23,27 @@ struct VoiceProfileStoreTests {
         #expect(try store.load().profiles.isEmpty)
     }
 
+    @Test func renamesAndRemovesByID() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quill-voice-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = VoiceProfileStore(url: dir.appendingPathComponent("voiceprints.json"))
+        let maria = try store.add(name: "Maria", embeddings: [embedding(axis: 0)])
+        let oleg = try store.add(name: "Oleg", embeddings: [embedding(axis: 1)])
+
+        try store.rename(id: maria.id, to: " Mary ")
+        #expect(try store.load().profiles.map(\.name) == ["Mary", "Oleg"])
+        #expect(try store.load().profiles.first?.embeddings == maria.embeddings)
+        // Another voice's name would merge two people; its own in capitals is fine.
+        #expect(throws: VoiceLibraryError.self) { try store.rename(id: maria.id, to: "oleg") }
+        #expect(throws: VoiceLibraryError.self) { try store.rename(id: maria.id, to: "  ") }
+        try store.rename(id: oleg.id, to: "OLEG")
+        // "maria" is still the first profile's id: only that one goes.
+        _ = try store.add(name: "Maria", embeddings: [embedding(axis: 2)])
+        try store.remove(id: maria.id)
+        #expect(try store.load().profiles.map(\.name) == ["OLEG", "Maria"])
+    }
+
     @Test func matcherAcceptsClearWinner() {
         let library = VoiceLibrary(profiles: [
             profile(id: "maria", name: "Maria", embedding: embedding(axis: 0)),

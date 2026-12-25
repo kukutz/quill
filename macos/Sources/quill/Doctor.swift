@@ -107,30 +107,27 @@ enum DoctorReport {
         }
         if Config.transcriptionEngine() != "parakeet" {
             let selected = WhisperEngine.configuredModel()
-            let folder = WhisperEngine.modelStore
-                .appendingPathComponent("models/argmaxinc/whisperkit-coreml", isDirectory: true)
-                .appendingPathComponent(selected.whisperKitIdentifier, isDirectory: true)
-            if FileManager.default.fileExists(atPath: folder.path) {
-                return Check(name: "transcription", status: .ok, remediation: nil)
+            let missing = selected.missingParts
+            if missing.isEmpty { return Check(name: "transcription", status: .ok, remediation: nil) }
+            if selected.source.repo == nil {
+                return Check(
+                    name: "transcription",
+                    status: .fail("\(selected.source.folder) has no \(missing.joined(separator: ", "))"),
+                    remediation: "choose the folder of a model converted for WhisperKit in Settings → Transcription"
+                )
             }
             return Check(
                 name: "transcription",
-                status: .warn(
-                    "whisper \(selected.rawValue) not downloaded "
-                        + "(\(selected.approximateDownload))"
-                ),
+                status: .warn("\(selected.title) not downloaded"),
                 remediation: downloadsOnFirstUse
             )
         }
 
-        let version = ParakeetEngine.configuredVersion()
-        let cache = AsrModels.defaultCacheDirectory(for: version)
-        if AsrModels.modelsExist(at: cache, version: version) {
-            return Check(name: "transcription", status: .ok, remediation: nil)
-        }
+        let model = ParakeetEngine.configuredModel()
+        if model.isDownloaded { return Check(name: "transcription", status: .ok, remediation: nil) }
         return Check(
             name: "transcription",
-            status: .warn("parakeet models not downloaded (~600 MB)"),
+            status: .warn("\(model.title) not downloaded"),
             remediation: downloadsOnFirstUse
         )
     }

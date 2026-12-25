@@ -5,41 +5,24 @@ import WhisperKit
 /// Whisper via WhisperKit's Core ML ports. The default large-v3-turbo is
 /// roughly 20x slower than parakeet — about six minutes for a one-hour meeting
 /// on Apple Silicon, against twenty seconds — and noticeably more accurate,
-/// especially on non-English speech and technical vocabulary. Full large-v3
-/// and large-v2 are available when accuracy matters more than turnaround.
+/// especially on non-English speech and technical vocabulary. The other models
+/// are in `SpeechModel`; any one converted for WhisperKit works by address.
 actor WhisperEngine: SampleTranscriptionEngine {
-    enum Model: String, CaseIterable, Sendable {
-        case largeV3Turbo = "large-v3-turbo"
-        case largeV3 = "large-v3"
-        case largeV2 = "large-v2"
+    /// A model the config can name, and how a transcript refers to it.
+    struct Model: Equatable, Sendable {
+        let source: WhisperSource
+        let provenance: String
+        /// Set when it is one of the models Settings lists.
+        var listed: SpeechModel?
 
-        /// Exact folder identifiers in argmaxinc/whisperkit-coreml. The
-        /// v20240930 checkpoint is OpenAI's pruned large-v3-turbo; the other
-        /// two are the full 32-decoder-layer models.
-        var whisperKitIdentifier: String {
-            switch self {
-            case .largeV3Turbo:
-                return "openai_whisper-large-v3-v20240930_turbo"
-            case .largeV3:
-                return "openai_whisper-large-v3"
-            case .largeV2:
-                return "openai_whisper-large-v2"
-            }
-        }
-
-        var provenance: String { "whisper-\(rawValue)" }
-
-        var approximateDownload: String {
-            switch self {
-            case .largeV3Turbo: return "~1.6 GB"
-            case .largeV3, .largeV2: return "~3.1 GB"
-            }
-        }
+        var missingParts: [String] { source.missingParts }
+        var title: String { listed?.title ?? provenance }
     }
 
     enum EngineError: Error, CustomStringConvertible {
         case notPrepared
         case unreadableAudio(URL, Error?)
+        case incompleteModel(URL, [String])
 
         var description: String {
             switch self {
@@ -47,6 +30,8 @@ actor WhisperEngine: SampleTranscriptionEngine {
             case .unreadableAudio(let url, let e):
                 return "unreadable or empty audio \(url.lastPathComponent)"
                     + (e.map { ": \($0)" } ?? "")
+            case .incompleteModel(let folder, let missing):
+                return "\(folder.path) is not a WhisperKit model: no \(missing.joined(separator: ", "))"
             }
         }
     }
@@ -70,16 +55,27 @@ actor WhisperEngine: SampleTranscriptionEngine {
             FileHandle.standardError.write(Data(
                 "warning: unknown whisper model \"\(configured ?? "")\" — using large-v3-turbo\n".utf8
             ))
-            return .largeV3Turbo
+            return listed(SpeechModel.whisper[0])
         }
         return model
     }
 
     /// Pure resolver kept separate so the accepted config contract is easy to
-    /// test without reading or mutating the user's real config file.
+    /// test without reading or mutating the user's real config file: a listed
+    /// model's value, or the address of any other one.
     static func resolveModel(_ configured: String?) -> Model? {
-        guard let configured else { return .largeV3Turbo }
-        return Model(rawValue: configured)
+        if let model = SpeechModel.listed(engine: "whisper", value: configured) { return listed(model) }
+        guard let configured, let source = WhisperSource(address: configured) else { return nil }
+        // Transcripts get shared: name a model of one's own, not its path.
+        let name = source.repo == nil ? URL(fileURLWithPath: source.folder).lastPathComponent : source.folder
+        let owner = source.repo.map { $0 == WhisperSource.mainRepo ? "" : "\($0)/" } ?? "local/"
+        return Model(source: source, provenance: owner + name)
+    }
+
+    private static func listed(_ model: SpeechModel) -> Model {
+        Model(
+            source: WhisperSource(repo: WhisperSource.mainRepo, folder: model.folder),
+            provenance: "whisper-\(model.value)", listed: model)
     }
 
     nonisolated let name = "whisper"
@@ -105,9 +101,15 @@ actor WhisperEngine: SampleTranscriptionEngine {
 
     func prepare() async throws {
         guard pipeline == nil else { return }
+        let source = selectedModel.source
+        if source.repo == nil, !source.missingParts.isEmpty {
+            throw EngineError.incompleteModel(source.directory, source.missingParts)
+        }
         let config = WhisperKitConfig(
-            model: selectedModel.whisperKitIdentifier,
+            model: source.repo == nil ? nil : source.folder,
             downloadBase: Self.modelStore,
+            modelRepo: source.repo,
+            modelFolder: source.repo == nil ? source.folder : nil,
             verbose: false,
             prewarm: true,
             load: true

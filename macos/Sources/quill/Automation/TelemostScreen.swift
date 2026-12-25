@@ -128,9 +128,17 @@ struct TileNameBook: Sendable {
     /// `lines` are positions across the tile, 0...1. The microphone icon next
     /// to the name can read as a stray character.
     static func label(_ lines: [(text: String, middle: Double)]) -> String? {
-        guard let line = lines.filter({ abs($0.middle - 0.5) <= 0.2 }).min(by: { abs($0.middle - 0.5) < abs($1.middle - 0.5) })
-        else { return nil }
-        var words = line.text.split(separator: " ").map(String.init)
+        lines.filter { abs($0.middle - 0.5) <= 0.2 }.min { abs($0.middle - 0.5) < abs($1.middle - 0.5) }
+            .flatMap { name($0.text) }
+    }
+
+    /// The name in a label that starts at the left end.
+    static func cornerLabel(_ lines: [(text: String, middle: Double)]) -> String? {
+        lines.min { $0.middle < $1.middle }.flatMap { name($0.text) }
+    }
+
+    private static func name(_ line: String) -> String? {
+        var words = line.split(separator: " ").map(String.init)
         // One stray character: a sign, a small letter, a round capital, a zero.
         while words.count > 1, let last = words.last, last.count == 1, let mark = last.first,
             mark == "0" ? words.count > 2 : !mark.isNumber && (!mark.isUppercase || "OQCОС".contains(mark))
@@ -142,19 +150,57 @@ struct TileNameBook: Sendable {
     }
 }
 
-/// Who Telemost outlines as speaking on screen. Captures only Telemost's own
+/// How one app draws its speaking tiles.
+struct TileLook: Sendable {
+    let name: String
+    let bundleID: String
+    /// Wider windows are captured scaled down to this.
+    let maxWidth: CGFloat
+    /// The outlined tiles in a picture taken at `scale` pixels per point.
+    let outlined: @Sendable (_ pixels: Pixels, _ scale: Double) -> [CGRect]
+    /// Where on a tile its name is, points.
+    let labelArea: @Sendable (_ tile: CGRect) -> CGRect
+    /// The name among the lines read there.
+    let label: @Sendable (_ lines: [(text: String, middle: Double)]) -> String?
+
+    /// A green outline survives scaling down; the name is centred at the
+    /// bottom and doesn't grow with the tile, so the rest of a wide tile only
+    /// confuses the recognition.
+    static let telemost = TileLook(
+        name: "Telemost", bundleID: "ru.yandex.desktop.telemost", maxWidth: 1600,
+        outlined: { pixels, _ in GreenOutlines.find(in: pixels) },
+        labelArea: { tile in
+            let width = min(tile.width, 420)
+            return CGRect(x: tile.midX - width / 2, y: tile.maxY - 44, width: width, height: 44).integral
+        },
+        label: { TileNameBook.label($0) })
+
+    /// The gaps between tiles are four points wide, too thin to scale down;
+    /// the name is on a dark patch in the bottom left corner.
+    static let talk = TileLook(
+        name: "Kontur Talk", bundleID: "kontur.talk", maxWidth: 3200,
+        outlined: { TalkTiles.outlined(in: $0, scale: $1) },
+        labelArea: { tile in
+            CGRect(x: tile.minX + 5, y: tile.maxY - 29, width: min(tile.width - 10, 300), height: 24).integral
+        },
+        label: { TileNameBook.cornerLabel($0) })
+}
+
+/// Who a call app outlines as speaking on screen. Captures only that app's
 /// windows, also in another Space or full screen, and drops the picture:
 /// nothing is stored or sent.
-final class TelemostScreen: @unchecked Sendable {
+final class TileScreen: @unchecked Sendable {
     struct Reading: Sendable {
-        /// Everyone outlined; Telemost marks several people at once.
+        /// Everyone outlined; several people can be at once.
         var names: [String]
         /// Outlined tiles whose label couldn't be read.
         var unread: Int
         var at: Date
     }
 
-    static let bundleID = "ru.yandex.desktop.telemost"
+    let look: TileLook
+
+    init(_ look: TileLook) { self.look = look }
 
     private let lock = NSLock()
     private var reading: Reading?
@@ -177,19 +223,17 @@ final class TelemostScreen: @unchecked Sendable {
     /// A picture that hasn't changed at all for this long isn't being drawn
     /// (covered or minimized window): its outlines are old news.
     private static let frozenAfter: TimeInterval = 5
-    /// Wider windows are captured scaled down; the outline survives it.
-    private static let maxWidth: CGFloat = 1600
 
     var latest: Reading? {
         lock.withLock { reading.flatMap { Date().timeIntervalSince($0.at) < 2 ? $0 : nil } }
     }
 
-    static var running: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    var running: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: look.bundleID).isEmpty
     }
 
     /// Start a reading unless one is running. Without a meeting window in
-    /// sight (Telemost is also a messenger) it looks less often.
+    /// sight (the app may be a messenger too) it looks less often.
     func refresh() {
         let go = lock.withLock { () -> Bool in
             guard !busy, meeting != nil || Date().timeIntervalSince(lastLook) >= 2 else { return false }
@@ -220,7 +264,7 @@ final class TelemostScreen: @unchecked Sendable {
         var quiet: Reading?
         for window in await callWindows() {
             let size = window.frame.size
-            let scale = min(1, Self.maxWidth / size.width)
+            let scale = min(1, look.maxWidth / size.width)
             guard let image = await WindowCapture.image(window, CGRect(origin: .zero, size: size), scale: scale),
                 let pixels = Pixels(image)
             else {
@@ -228,7 +272,7 @@ final class TelemostScreen: @unchecked Sendable {
                 skipped[window.windowID] = Date()
                 continue
             }
-            let outlines = GreenOutlines.find(in: pixels)
+            let outlines = look.outlined(pixels, Double(scale))
             let id = window.windowID
             let hash = pixels.bytes.hashValue
             if pictures[id]?.hash != hash { pictures[id] = (hash, Date()) }
@@ -247,7 +291,7 @@ final class TelemostScreen: @unchecked Sendable {
                 lock.withLock { meeting = id }
                 labels = []
                 FileHandle.standardError.write(
-                    Data("live: Telemost speakers in window \(id) · \(outlines.count) outlined\n".utf8))
+                    Data("live: \(look.name) speakers in window \(id) · \(outlines.count) outlined\n".utf8))
             }
 
             var names: [String] = []
@@ -271,14 +315,14 @@ final class TelemostScreen: @unchecked Sendable {
         return quiet
     }
 
-    /// Telemost's windows that could show tiles: the one last used first.
+    /// The app's windows that could show tiles: the one last used first.
     private func callWindows() async -> [SCWindow] {
         if windows == nil || Date().timeIntervalSince(windows!.found) >= 5 {
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             else { return [] }
             windows = (
                 content.windows.filter {
-                    $0.owningApplication?.bundleIdentifier == Self.bundleID && $0.frame.width >= 200
+                    $0.owningApplication?.bundleIdentifier == look.bundleID && $0.frame.width >= 200
                         && $0.frame.height >= 120
                 }, Date()
             )
@@ -295,26 +339,22 @@ final class TelemostScreen: @unchecked Sendable {
         return list.filter { $0.windowID == meeting } + list.filter { $0.windowID != meeting }
     }
 
-    /// Read the name at the bottom of a tile, on this Mac (Vision).
+    /// Read the name on a tile, on this Mac (Vision).
     private func readLabel(_ window: SCWindow, _ tile: CGRect) async -> String? {
-        // Labels are centred and don't grow with the tile; the rest of a wide
-        // tile only confuses the recognition.
-        let width = min(tile.width, 420)
-        let strip = CGRect(x: tile.midX - width / 2, y: tile.maxY - 44, width: width, height: 44).integral
-        guard let image = await WindowCapture.image(window, strip, scale: 3) else { return nil }
-        guard let read = Self.recognise(image) else { return nil }
+        guard let image = await WindowCapture.image(window, look.labelArea(tile), scale: 3) else { return nil }
+        guard let read = Self.recognise(image, look.label) else { return nil }
         guard let (name, renamed) = book.resolve(read) else { return nil }
         if let renamed { onRename?(renamed, name) }
         return name
     }
 
-    static func recognise(_ image: CGImage) -> String? {
+    static func recognise(_ image: CGImage, _ label: ([(text: String, middle: Double)]) -> String?) -> String? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["ru-RU", "en-US"]
         try? VNImageRequestHandler(cgImage: image).perform([request])
-        return TileNameBook.label(
+        return label(
             (request.results ?? []).compactMap { result in
                 result.topCandidates(1).first.flatMap { $0.confidence >= 0.5 ? (text: $0.string, middle: Double(result.boundingBox.midX)) : nil }
             })

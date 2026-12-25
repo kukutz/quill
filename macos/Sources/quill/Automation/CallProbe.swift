@@ -4,16 +4,17 @@ import ArgumentParser
 import Foundation
 
 /// Developer probe: once a second, walk the call app's accessibility tree
-/// (Zoom, Telemost) and append what changed to `call-probe.log` in the
+/// (Zoom, Telemost, Kontur Talk) and append what changed to `call-probe.log` in the
 /// session folder, with session-relative times. Used to learn whether the
 /// app marks who is speaking, so live voices could get account names.
 ///
 /// Needs the Accessibility permission for quill (System Settings → Privacy &
 /// Security → Accessibility). Everything stays in the session folder.
 final class CallProbe: @unchecked Sendable {
-    static let bundleIDs = ["us.zoom.xos", "ru.yandex.desktop.telemost"]
+    static let bundleIDs = ["us.zoom.xos", "ru.yandex.desktop.telemost", "kontur.talk"]
 
     private let url: URL
+    private let apps: [String]
     private let queue = DispatchQueue(label: "quill.call-probe", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var handle: FileHandle?
@@ -26,8 +27,10 @@ final class CallProbe: @unchecked Sendable {
     static let maxNodes = 4_000
     static let maxDepth = 30
 
-    init(file: URL) {
+    /// `only`: a part of the bundle id, to leave the other apps' windows out.
+    init(file: URL, only: String? = nil) {
         url = file
+        apps = Self.bundleIDs.filter { only == nil || $0.contains(only!) }
     }
 
     func start() {
@@ -72,12 +75,12 @@ final class CallProbe: @unchecked Sendable {
         guard trusted else { return }
         var lines = Set<String>()
         var budget = Self.maxNodes
-        for bundleID in Self.bundleIDs {
+        for bundleID in apps {
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
                 let pid = app.processIdentifier
                 let element = AXUIElementCreateApplication(pid)
-                let short = bundleID.contains("zoom") ? "zoom" : "telemost"
-                if short == "telemost", !webEnabled.contains(pid) {
+                let short = bundleID.contains("zoom") ? "zoom" : bundleID.contains("talk") ? "talk" : "telemost"
+                if short != "zoom", !webEnabled.contains(pid) {
                     // Chromium-based UIs expose web content only when asked.
                     AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
                     AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
@@ -181,17 +184,31 @@ struct CallProbeCommand: ParsableCommand {
     @Option(help: "How long to run, in seconds.")
     var seconds: Int = 120
 
+    @Option(help: "Only the app whose bundle id has this in it, e.g. zoom.")
+    var app: String?
+
     @Flag(help: "Only Zoom's meeting window, but every attribute of every element, next to who the screen shows as speaking.")
     var full = false
 
     @Flag(help: "Only who Telemost's window outlines as speaking.")
     var telemost = false
 
+    @Flag(help: "The same for Kontur Talk.")
+    var talk = false
+
+    @Flag(help: "Only calls in browsers: who has the microphone open, and what is seen of meeting tabs.")
+    var browsers = false
+
     func run() throws {
         let url = URL(fileURLWithPath: (out as NSString).expandingTildeInPath)
-        if telemost {
+        if browsers {
+            try BrowserProbe(file: url, only: app).run(seconds: seconds)
+            print("wrote \(out)")
+            return
+        }
+        if telemost || talk {
             _ = DispatchQueue.main.sync { MainActor.assumeIsolated { NSApplication.shared } }
-            try Self.watchTelemost(url, seconds: seconds)
+            try Self.watch(talk ? .talk : .telemost, url, seconds: seconds)
             print("wrote \(out)")
             return
         }
@@ -200,7 +217,7 @@ struct CallProbeCommand: ParsableCommand {
             _ = DispatchQueue.main.sync { MainActor.assumeIsolated { NSApplication.shared } }
             try FullProbe(file: url).run(seconds: seconds)
         } else {
-            let probe = CallProbe(file: url)
+            let probe = CallProbe(file: url, only: app)
             probe.start()
             Thread.sleep(forTimeInterval: TimeInterval(seconds))
             probe.stop()
@@ -209,10 +226,10 @@ struct CallProbeCommand: ParsableCommand {
     }
 
     /// One line per change: time, cost of the reading, who is outlined.
-    private static func watchTelemost(_ url: URL, seconds: Int) throws {
+    private static func watch(_ look: TileLook, _ url: URL, seconds: Int) throws {
         FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
         let handle = try FileHandle(forWritingTo: url)
-        let screen = TelemostScreen()
+        let screen = TileScreen(look)
         let started = Date()
         var last = ""
         while Date().timeIntervalSince(started) < Double(seconds) {

@@ -23,6 +23,8 @@ struct DefaultsTests {
         try withConfig { _ in
             #expect(!Config.zoomAutoRecordEnabled())
             #expect(!Config.telemostAutoRecordEnabled())
+            #expect(!Config.talkAutoRecordEnabled())
+            #expect(!Config.browserAutoRecordEnabled())
             #expect(!Config.callNamesEnabled())
             #expect(!Config.callNamesFromScreen())
             #expect(!Config.liveEnabled())

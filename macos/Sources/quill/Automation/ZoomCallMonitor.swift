@@ -4,6 +4,12 @@ import Foundation
 enum CallService: String, Hashable, Sendable {
     case zoom = "Zoom"
     case telemost = "Telemost"
+    case talk = "Kontur Talk"
+    case meetWeb = "Google Meet (browser)"
+    case zoomWeb = "Zoom (browser)"
+    case telemostWeb = "Telemost (browser)"
+
+    static let inBrowser: Set<CallService> = [.meetWeb, .zoomWeb, .telemostWeb]
 }
 
 /// A meeting identity derived from the audio process carrying the call. Zoom
@@ -13,6 +19,9 @@ enum CallService: String, Hashable, Sendable {
 struct CallIdentity: Equatable, Sendable {
     let service: CallService
     let processID: pid_t
+    /// The meeting's code, for a call in a browser, whose process stays the
+    /// same from call to call. Never logged or saved.
+    var meeting: String?
 }
 
 /// Debounces a noisy optional call identity into call-boundary transitions.
@@ -96,19 +105,22 @@ final class CallActivityMonitor {
 
     /// Lower priority values identify Zoom's per-meeting helper processes.
     /// The long-lived main app is only a fallback when no helper is visible.
-    private static let zoomBundlePriorities: [String: Int] = [
+    private nonisolated static let zoomBundlePriorities: [String: Int] = [
         "us.zoom.CptHost": 0,
         "us.zoom.zCCIMeetingHost": 1,
         "us.zoom.ZoomHybridConf": 2,
         "us.zoom.ZoomPhone": 3,
         "us.zoom.xos": 10,
     ]
-    private static let telemostBundleIDs: Set<String> = [
+    private nonisolated static let telemostBundleIDs: Set<String> = [
         "ru.yandex.desktop.telemost",
     ]
+    private nonisolated static let talkBundleID = "kontur.talk"
 
     private let enabledServices: Set<CallService>
     private var gate: CallActivityGate
+    private var browserCalls = BrowserCallTracker()
+    private let browserPages = BrowserPages()
     private var timer: Timer?
 
     init(
@@ -137,7 +149,9 @@ final class CallActivityMonitor {
     }
 
     private func poll() {
-        let call = Self.activeCall(in: enabledServices)
+        let processes = AudioProcess.all()
+        // A call in an app goes before one in a browser.
+        let call = Self.activeCall(among: processes, in: enabledServices, current: gate.activeCall) ?? browserCall(among: processes)
         let now = ProcessInfo.processInfo.systemUptime
         switch gate.observe(call: call, at: now) {
         case .started(let call):
@@ -145,38 +159,48 @@ final class CallActivityMonitor {
         case .switched(let from, let to):
             onCallSwitched?(from, to)
         case .stopped(let call):
+            browserCalls.forget()
             onCallStopped?(call)
         case nil:
             break
         }
     }
 
-    private static func activeCall(in enabledServices: Set<CallService>) -> CallIdentity? {
-        let candidates = processObjectIDs().compactMap { object -> Candidate? in
-            guard
-                let bundleID = stringProperty(kAudioProcessPropertyBundleID, on: object),
-                let processID = pidProperty(on: object)
-            else {
-                return nil
-            }
-            let input = uint32Property(kAudioProcessPropertyIsRunningInput, on: object) != 0
-            let output = uint32Property(kAudioProcessPropertyIsRunningOutput, on: object) != 0
-            guard input || output else { return nil }
+    /// Browsers are read only while one of them has the microphone.
+    private func browserCall(among processes: [AudioProcess]) -> CallIdentity? {
+        guard !enabledServices.isDisjoint(with: CallService.inBrowser) else { return nil }
+        var holding: [String: pid_t] = [:]
+        for process in processes where process.input {
+            if let browser = Browser.of(bundleID: process.bundleID) { holding[browser] = process.pid }
+        }
+        if holding.isEmpty { browserPages.rest() } else { browserPages.refresh(holding.keys.sorted()) }
+        return browserCalls.observe(holding: holding, pages: holding.isEmpty ? [:] : browserPages.latest)
+    }
 
+    /// The call going on among `processes`, if any. `current` is the call
+    /// already followed.
+    nonisolated static func activeCall(
+        among processes: [AudioProcess], in enabledServices: Set<CallService>, current: CallIdentity? = nil
+    ) -> CallIdentity? {
+        var candidates = processes.compactMap { process -> Candidate? in
+            guard process.input || process.output else { return nil }
             if enabledServices.contains(.zoom),
-               let priority = zoomBundlePriorities[bundleID] {
+               let priority = zoomBundlePriorities[process.bundleID] {
                 return Candidate(
-                    identity: CallIdentity(service: .zoom, processID: processID),
+                    identity: CallIdentity(service: .zoom, processID: process.pid),
                     priority: priority
                 )
             }
-            if enabledServices.contains(.telemost), telemostBundleIDs.contains(bundleID) {
+            if enabledServices.contains(.telemost), telemostBundleIDs.contains(process.bundleID) {
                 return Candidate(
-                    identity: CallIdentity(service: .telemost, processID: processID),
+                    identity: CallIdentity(service: .telemost, processID: process.pid),
                     priority: 0
                 )
             }
             return nil
+        }
+        if enabledServices.contains(.talk), let call = talkCall(among: processes, current: current) {
+            candidates.append(Candidate(identity: call, priority: 20))
         }
 
         // Prefer the per-meeting helper, then the newest process when two
@@ -187,106 +211,16 @@ final class CallActivityMonitor {
         }.first?.identity
     }
 
-    private static func processObjectIDs() -> [AudioObjectID] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyProcessObjectList,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var byteCount: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            system,
-            &address,
-            0,
-            nil,
-            &byteCount
-        ) == noErr else {
-            return []
-        }
-
-        let count = Int(byteCount) / MemoryLayout<AudioObjectID>.size
-        guard count > 0 else { return [] }
-        var objects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
-        let status = objects.withUnsafeMutableBytes { buffer in
-            AudioObjectGetPropertyData(
-                system,
-                &address,
-                0,
-                nil,
-                &byteCount,
-                buffer.baseAddress!
-            )
-        }
-        guard status == noErr else { return [] }
-        return objects
-    }
-
-    private static func stringProperty(
-        _ selector: AudioObjectPropertySelector,
-        on object: AudioObjectID
-    ) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        let status = AudioObjectGetPropertyData(
-            object,
-            &address,
-            0,
-            nil,
-            &size,
-            &value
-        )
-        guard status == noErr, let value else { return nil }
-        return value.takeRetainedValue() as String
-    }
-
-    private static func pidProperty(on object: AudioObjectID) -> pid_t? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioProcessPropertyPID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: pid_t = 0
-        var size = UInt32(MemoryLayout<pid_t>.size)
-        guard AudioObjectGetPropertyData(
-            object,
-            &address,
-            0,
-            nil,
-            &size,
-            &value
-        ) == noErr, value > 0 else {
-            return nil
-        }
-        return value
-    }
-
-    private static func uint32Property(
-        _ selector: AudioObjectPropertySelector,
-        on object: AudioObjectID
-    ) -> UInt32 {
-        var address = AudioObjectPropertyAddress(
-            mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(
-            object,
-            &address,
-            0,
-            nil,
-            &size,
-            &value
-        ) == noErr else {
-            return 0
-        }
-        return value
+    /// Kontur Talk opens the microphone and the sound together, in its main
+    /// process and a helper. Only both start a call, so that a notification or
+    /// a microphone check doesn't; either keeps it going. Known by the main
+    /// process, because which of the two has the microphone can change.
+    private nonisolated static func talkCall(among processes: [AudioProcess], current: CallIdentity?) -> CallIdentity? {
+        let talk = processes.filter { $0.bundleID == talkBundleID || $0.bundleID.hasPrefix(talkBundleID + ".") }
+        let (input, output) = (talk.contains(where: \.input), talk.contains(where: \.output))
+        guard current?.service == .talk ? input || output : input && output,
+            let pid = talk.first(where: { $0.bundleID == talkBundleID })?.pid ?? talk.map(\.pid).min()
+        else { return nil }
+        return CallIdentity(service: .talk, processID: pid)
     }
 }

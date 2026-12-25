@@ -15,24 +15,33 @@ struct ZoomWindow: Sendable {
     var frame: CGRect = .zero
     var tiles: [Tile] = []
     var participants: Int?
+    /// The window's title: the meeting itself or the floating tiles.
+    var title = Self.title
 
     static let bundleID = "us.zoom.xos"
     static let title = "Zoom Meeting"
+    /// The small window the tiles move to while you share your screen and the
+    /// meeting window is away.
+    static let floatingTitle = "zoom floating video window"
 
     /// The meeting window, or nil when there's no meeting or it's in another Space.
     static func element() -> AXUIElement? {
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         else { return nil }
         let windows: [AXUIElement] = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) ?? []
-        return windows.first {
-            (attribute($0, kAXIdentifierAttribute) as String?) == "zm.meeting.window.main"
-                || (attribute($0, kAXTitleAttribute) as String?) == title
-        }
+        return choose(windows.map { (attribute($0, kAXIdentifierAttribute), attribute($0, kAXTitleAttribute)) }).map { windows[$0] }
+    }
+
+    /// Which window has the tiles. Zoom can show both; the meeting goes first.
+    static func choose(_ windows: [(id: String?, title: String?)]) -> Int? {
+        windows.firstIndex { $0.id == "zm.meeting.window.main" || $0.title == title }
+            ?? windows.firstIndex { $0.title == floatingTitle }
     }
 
     static func read() -> ZoomWindow? {
         guard let element = element() else { return nil }
         var window = ZoomWindow()
+        if (attribute(element, kAXTitleAttribute) as String?) == floatingTitle { window.title = floatingTitle }
         window.frame = frame(element) ?? .zero
         var budget = 600
         window.collect(element, depth: 0, budget: &budget)
@@ -255,7 +264,7 @@ final class ZoomScreen: @unchecked Sendable {
     private var layoutIsCurrent = false
     private var names: Set<String> = []
     /// Capture target, looked up again when it ages or fails.
-    private var target: (window: SCWindow, found: Date)?
+    private var target: (window: SCWindow, title: String, found: Date)?
     /// The last label read off the screen, by tile position.
     private var label: (frame: CGRect, name: String?, at: Date)?
     /// Milliseconds the last capture and search took.
@@ -272,6 +281,7 @@ final class ZoomScreen: @unchecked Sendable {
         let go = lock.withLock { () -> Bool in
             layoutIsCurrent = window != nil
             if let window, !window.tiles.isEmpty {
+                if layout?.title != window.title { label = nil }
                 layout = window
                 names.formUnion(window.tiles.map(\.name))
             }
@@ -300,7 +310,7 @@ final class ZoomScreen: @unchecked Sendable {
     /// nil when the window can't be captured.
     private func read() async -> (name: String?, Void)? {
         let (layout, current, names) = lock.withLock { (self.layout, layoutIsCurrent, Array(self.names)) }
-        guard let layout, let window = await meetingWindow(layout.frame.size) else { return nil }
+        guard let layout, let window = await meetingWindow(layout) else { return nil }
         let bounds = CGRect(origin: .zero, size: window.frame.size)
         let region = layout.tiles.map(\.frame).reduce(CGRect.null) { $0.union($1) }
             .insetBy(dx: -8, dy: -8).intersection(bounds).integral
@@ -310,7 +320,8 @@ final class ZoomScreen: @unchecked Sendable {
         }
         let local = layout.tiles.map { $0.frame.offsetBy(dx: -region.minX, dy: -region.minY) }
         let framed = SpeakerFrame.framed(local, in: pixels)
-        guard framed.count == 1 else { return (nil, ()) }
+        // The speaker can have two tiles: the big one and one in the strip.
+        guard Set(framed.map { layout.tiles[$0].name }).count == 1 else { return (nil, ()) }
         let tile = layout.tiles[framed[0]]
         // Tiles move between them while the tree can't be read: trust the
         // label on the picture, not the old layout.
@@ -323,15 +334,15 @@ final class ZoomScreen: @unchecked Sendable {
         return (name, ())
     }
 
-    private func meetingWindow(_ size: CGSize) async -> SCWindow? {
-        if let target = lock.withLock({ self.target }), Date().timeIntervalSince(target.found) < 10 { return target.window }
+    private func meetingWindow(_ layout: ZoomWindow) async -> SCWindow? {
+        if let target = lock.withLock({ self.target }), target.title == layout.title, Date().timeIntervalSince(target.found) < 10 { return target.window }
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         else { return nil }
         let windows = content.windows.filter { $0.owningApplication?.bundleIdentifier == ZoomWindow.bundleID }
         let window =
-            windows.first { $0.title == ZoomWindow.title }
-            ?? windows.first { $0.frame.size == size && $0.windowLayer == 0 }
-        lock.withLock { target = window.map { ($0, Date()) } }
+            windows.first { $0.title == layout.title }
+            ?? windows.first { $0.frame.size == layout.frame.size && $0.windowLayer == 0 }
+        lock.withLock { target = window.map { ($0, layout.title, Date()) } }
         return window
     }
 

@@ -48,8 +48,8 @@ transcription speed.
    automatically (the menu shows progress); a notification fires when the
    transcript is ready.
 
-For hands-free recording, enable `auto_record.zoom` and/or
-`auto_record.telemost` in the config below. quill watches the enabled apps'
+For hands-free recording, enable `auto_record.zoom`, `auto_record.telemost`,
+`auto_record.talk` and/or `auto_record.browsers` in the config below. quill watches the enabled apps'
 Core Audio activity: opening an app alone does nothing; joining computer audio
 starts a recording, and leaving the call stops it. When Zoom replaces its
 meeting-host process while moving from one call to another, quill closes the
@@ -69,7 +69,7 @@ Each session lands in `~/Recordings/<yyyy.MM.dd-HHmm>/`:
 | `system.caf` | everything the Mac played — the other side of the call (AAC) |
 | `mic-002.caf`, `system-002.caf`, … | additional segments, present only if capture had to restart mid-session (see below) |
 | `meta.json` | start/end timestamps, duration, per-track segments/offsets, and capture status (`complete`/`recovered`/`incomplete`) |
-| `call-tiles.json` | who Zoom or Telemost showed as speaking, over time (names of accounts and rooms); absent without such a call or the permissions |
+| `call-tiles.json` | who Zoom, Telemost or Kontur Talk showed as speaking, over time (names of accounts and rooms); absent without such a call or the permissions |
 | `transcript.json` | canonical transcript — engine provenance + timed, speaker-tagged segments |
 | `transcript.md` | the same transcript rendered for reading |
 | `recording.json` | only while recording: what is needed to finish the session after a crash |
@@ -324,7 +324,7 @@ Optional, at `~/.config/quill/config.json`:
     "match_threshold": 0.42, "match_margin": 0.08
   },
   "auto_record": {
-    "zoom": true, "telemost": true,
+    "zoom": true, "telemost": true, "talk": true, "browsers": true,
     "start_delay_seconds": 3, "stop_delay_seconds": 20
   },
   "call_names": { "enabled": true, "screen": true, "my_name": "Ann Lee" },
@@ -375,9 +375,21 @@ Optional, at `~/.config/quill/config.json`:
   coming back with other people or a new `CptHost` helper process (needs
   `call_names`).
 - `auto_record.telemost` — the same for the native Yandex Telemost desktop app
-  (`ru.yandex.desktop.telemost`, default off). Browser tabs are deliberately
-  not watched: Core Audio cannot tell a Telemost tab from another site using
-  the browser microphone.
+  (`ru.yandex.desktop.telemost`, default off).
+- `auto_record.talk` — the same for the Kontur Talk desktop app (`kontur.talk`,
+  default off). It starts once Talk has both the microphone and the sound open.
+- `auto_record.browsers` — the same for Google Meet, Zoom and Telemost in a
+  browser tab (default off). Needs the Accessibility permission: any page can use
+  the microphone, and so does the screen before joining, so while a browser
+  has the microphone open quill looks at its windows' front tabs for a meeting
+  address and the button that leaves the call (pages in English or Russian).
+  The call then goes on in any tab until the browser lets the microphone go or
+  the page is back at joining. Chrome keeps its pages from accessibility until
+  asked, so quill turns that on for the call and off a minute after it; the
+  start is then noticed a few seconds later. Tried in Yandex Browser, Chrome, Safari,
+  Firefox and Comet. Any other browser on Chromium found on the Mac (Edge, Arc,
+  Dia, Brave, Opera, Vivaldi and the like) is looked for too. Speakers' names aren't
+  read off the page. A call joined without a microphone isn't noticed.
 - `auto_record.start_delay_seconds` — continuous meeting-app audio before
   automatic start (default 3 seconds), filtering notification sounds and
   device churn. It is also the confirmation delay before splitting on a new
@@ -386,7 +398,7 @@ Optional, at `~/.config/quill/config.json`:
   automatic stop (default 20 seconds), allowing short reconnects and device
   switches. A confirmed new Zoom meeting does not wait for this delay: it gets
   a separate session immediately.
-- `call_names.enabled` — name voices after the Zoom or Telemost tile that is
+- `call_names.enabled` — name voices after the Zoom, Telemost or Kontur Talk tile that is
   speaking, and split back-to-back Zoom meetings (default off; see
   [Names from the call window](#names-from-the-call-window)).
 - `call_names.screen` — find the active speaker by the green frame on screen
@@ -495,7 +507,8 @@ permission (System Settings → Privacy & Security → Screen & System Audio
 Recording); set `"screen": false` under `call_names` to turn it off. While
 the window is in another Space its tree can't be read, so the framed tile's
 label is read off the picture (Vision, on this Mac) and matched to names
-already seen. Nothing leaves the machine. An utterance only joins voices heard from the same tile,
+already seen. While you share your screen, the tiles are read off Zoom's small
+floating window. Nothing leaves the machine. An utterance only joins voices heard from the same tile,
 voices from different tiles never merge, and a voice without a hand-given or
 voiceprint name takes its tile's name. On somebody's own account the main voice
 takes the account's name even if a voiceprint resembles it. A meeting room is one tile for several
@@ -515,6 +528,13 @@ aside, and with two others outlined nobody is credited. While you share your
 screen, the tiles are read off Telemost's floating panel. When Telemost stops
 redrawing its window (covered by another one or minimized), names pause after
 5 seconds until it draws again.
+
+Kontur Talk also outlines speaking tiles, in colours that change with the
+season, so quill looks for a line around the tile, whatever its colour, and
+reads the name in the tile's corner. Names hidden in Talk's layout menu can't be
+read. While you share your screen or switch away, Talk moves the tiles to a small
+panel that it keeps out of screen captures, so names come only while the meeting
+window itself is drawn.
 
 The same tiles split automatic Zoom recordings when you go straight from one
 meeting into the next: Zoom may keep its audio running, so the audio monitor
@@ -603,7 +623,7 @@ quill live-replay <session> --out <dir> [--ask]  # replay a recording live
 - **Swift** — single SPM executable target
 - **Core Audio process tap** (`AudioHardwareCreateProcessTap`, macOS 14.2+) —
   system audio capture via a private aggregate device
-- **Core Audio process activity** — Zoom and native Telemost call-boundary
+- **Core Audio process activity** — Zoom, native Telemost and Kontur Talk call-boundary
   detection without Accessibility permissions or UI scripting
 - **AVAudioEngine** — mic capture
 - **AVAudioFile** — streaming AAC encode into CAF
@@ -636,8 +656,8 @@ quill live-replay <session> --out <dir> [--ask]  # replay a recording live
   plausible participant count.
 - Voice identification is deliberately conservative. Use several samples from
   different calls and keep `participant_N` when a match is ambiguous.
-- Automatic recording starts when Zoom or native Telemost connects to computer
+- Automatic recording starts when Zoom, Telemost or Kontur Talk connects to computer
   audio, not when the meeting window opens. Calls joined without computer audio
-  are intentionally ignored; browser-based Telemost is not monitored.
+  are intentionally ignored.
 - The binary embeds its Info.plist (`__TEXT,__info_plist`) so TCC can
   attribute permissions to quill itself when running as a LaunchAgent.

@@ -6,7 +6,7 @@ import Foundation
 /// active speaker in each video tile's accessibility description ("Name,
 /// Computer audio unmuted, Video on, active speaker"), 7.2.5 only for
 /// VoiceOver, so `ZoomScreen` finds the green frame; Telemost exposes neither
-/// tiles nor names, so `TelemostScreen` reads both off the screen.
+/// tiles nor names, so `TileScreen` reads both off the screen, as for Kontur Talk.
 ///
 /// A tile is an account or a meeting room, so a tile name is a hint that
 /// keeps different tiles' voices apart and names a voice, not proof of who
@@ -221,7 +221,7 @@ enum ZoomHelper {
 
 /// Polls the call app's meeting window twice a second during a recording and
 /// keeps a `SpeakerTimeline`. Zoom needs the Accessibility permission,
-/// Telemost Screen Recording; silently does nothing without them or a meeting.
+/// Telemost and Kontur Talk Screen Recording; silently does nothing without them or a meeting.
 final class CallRoster: @unchecked Sendable {
     static let zoomBundleID = "us.zoom.xos"
 
@@ -233,8 +233,10 @@ final class CallRoster: @unchecked Sendable {
     var onNewMeeting: (@Sendable () -> Void)?
     private var timer: DispatchSourceTimer?
     private var seen = false
+    private var talkCheck = (at: Date.distantPast, inCall: false)
     private let screen = ZoomScreen()
-    private let telemost = TelemostScreen()
+    private let telemost = TileScreen(.telemost)
+    private let talk = TileScreen(.talk)
     /// The app this recording follows; nil when started by hand.
     private let service: CallService?
     private var lastWindow = Date.distantPast
@@ -247,9 +249,11 @@ final class CallRoster: @unchecked Sendable {
     init(service: CallService? = nil, myNames: [String] = Config.callMyNames()) {
         self.service = service
         self.myNames = myNames
-        telemost.onRename = { [weak self] old, new in
-            guard let self else { return }
-            lock.withLock { timeline.rename(old, to: new) }
+        for screen in [telemost, talk] {
+            screen.onRename = { [weak self] old, new in
+                guard let self else { return }
+                lock.withLock { timeline.rename(old, to: new) }
+            }
         }
     }
 
@@ -288,23 +292,32 @@ final class CallRoster: @unchecked Sendable {
     // MARK: -
 
     private func poll() {
-        let isTelemost = service == .telemost
-            || (service == nil && ZoomHelper.pid() == nil && TelemostScreen.running)
-        if isTelemost {
-            if Config.callNamesFromScreen() { pollTelemost() }
-        } else {
-            pollZoom()
+        switch service ?? guess() {
+        case .telemost: if Config.callNamesFromScreen() { poll(telemost) }
+        case .talk: if Config.callNamesFromScreen() { poll(talk) }
+        case .zoom: pollZoom()
+        case .meetWeb, .zoomWeb, .telemostWeb: break
         }
     }
 
-    private func pollTelemost() {
-        telemost.refresh()
-        let shown = telemost.latest
+    /// The app a recording started by hand is probably of.
+    private func guess() -> CallService {
+        if ZoomHelper.pid() != nil { return .zoom }
+        if Date().timeIntervalSince(talkCheck.at) >= 5 {
+            talkCheck = (Date(), CallActivityMonitor.activeCall(among: AudioProcess.all(), in: [.talk]) != nil)
+        }
+        if talkCheck.inCall { return .talk }
+        return telemost.running ? .telemost : .zoom
+    }
+
+    private func poll(_ screen: TileScreen) {
+        screen.refresh()
+        let shown = screen.latest
         let names = shown?.names ?? []
         if !seen, !names.isEmpty {
             seen = true
             FileHandle.standardError.write(
-                Data("live: Telemost speakers found (\(names.count) outlined, \(Int(telemost.lastCost)) ms) — naming voices from them\n".utf8))
+                Data("live: \(screen.look.name) speakers found (\(names.count) outlined, \(Int(screen.lastCost)) ms) — naming voices from them\n".utf8))
         }
         let mine = SpeakerTimeline.mine(names, names: myNames)
         let now = Date()

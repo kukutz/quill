@@ -14,7 +14,7 @@ import Foundation
 ///         "match_margin": 0.08
 ///       },
 ///       "auto_record": {
-///         "zoom": true, "telemost": true, "start_delay_seconds": 3,
+///         "zoom": true, "telemost": true, "talk": true, "browsers": true, "start_delay_seconds": 3,
 ///         "stop_delay_seconds": 20
 ///       },
 ///       "mic_voice_processing": false,
@@ -157,11 +157,20 @@ enum Config {
     }
 
     /// Start and stop recordings from the native Yandex Telemost desktop app's
-    /// Core Audio activity. Browser tabs are deliberately excluded because
-    /// Core Audio cannot distinguish a Telemost tab from any other tab using
-    /// the browser microphone.
+    /// Core Audio activity.
     static func telemostAutoRecordEnabled() -> Bool {
         autoRecord()?["telemost"] as? Bool ?? false
+    }
+
+    /// The same for the Kontur Talk desktop app (`kontur.talk`).
+    static func talkAutoRecordEnabled() -> Bool {
+        autoRecord()?["talk"] as? Bool ?? false
+    }
+
+    /// The same for Google Meet, Zoom and Telemost in a browser tab. Telling a
+    /// meeting from another page needs the Accessibility permission.
+    static func browserAutoRecordEnabled() -> Bool {
+        autoRecord()?["browsers"] as? Bool ?? false
     }
 
     /// Continuous meeting-app audio required before starting. A small

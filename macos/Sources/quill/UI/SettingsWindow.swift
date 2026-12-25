@@ -566,7 +566,18 @@ struct SettingsView: View {
         Section {
             Toggle("Zoom", isOn: store.binding("auto_record.zoom", Config.zoomAutoRecordEnabled))
             Toggle(tr("Yandex Telemost (desktop app)", "Яндекс Телемост (приложение)"), isOn: store.binding("auto_record.telemost", Config.telemostAutoRecordEnabled))
-            if Config.zoomAutoRecordEnabled() || Config.telemostAutoRecordEnabled() {
+            Toggle(tr("Kontur Talk (desktop app)", "Контур Толк (приложение)"), isOn: store.binding("auto_record.talk", Config.talkAutoRecordEnabled))
+            Toggle(isOn: store.binding("auto_record.browsers", Config.browserAutoRecordEnabled)) {
+                Text(tr("Calls in a browser", "Звонки в браузере"))
+                Text(
+                    tr(
+                        "Google Meet, Zoom and Telemost. While a browser uses the microphone, quill looks at the address and buttons of its open tab.",
+                        "Google Meet, Zoom и Телемост. Пока браузер использует микрофон, quill смотрит на адрес и кнопки открытой вкладки."))
+            }
+            if Config.browserAutoRecordEnabled() {
+                permission(tr("Accessibility", "Универсальный доступ"), granted: AXIsProcessTrusted(), pane: "Privacy_Accessibility")
+            }
+            if Config.zoomAutoRecordEnabled() || Config.telemostAutoRecordEnabled() || Config.talkAutoRecordEnabled() || Config.browserAutoRecordEnabled() {
                 NumberRow(tr("Start after", "Начинать через"), unit: tr("s", "с"), value: Config.autoRecordStartDelay()) {
                     store.set("auto_record.start_delay_seconds", $0)
                 }
@@ -584,8 +595,8 @@ struct SettingsView: View {
                 Text(tr("Take names from the call window", "Брать имена из окна звонка"))
                 Text(
                     tr(
-                        "Names voices after the Zoom or Telemost tile that is speaking, and starts a new recording when one Zoom meeting follows another.",
-                        "Подписывает голоса по говорящей плитке Zoom или Телемоста и начинает новую запись, когда одна встреча Zoom сменяет другую."))
+                        "Names voices after the Zoom, Telemost or Kontur Talk tile that is speaking, and starts a new recording when one Zoom meeting follows another.",
+                        "Подписывает голоса по говорящей плитке Zoom, Телемоста или Толка и начинает новую запись, когда одна встреча Zoom сменяет другую."))
             }
             if Config.callNamesEnabled() {
                 permission(

@@ -59,4 +59,13 @@ struct ZoomScreenTests {
         #expect(SpeakerFrame.match(["Someone Else"], to: names) == nil)
         #expect(SpeakerFrame.match([], to: names) == nil)
     }
+
+    @Test func readsTheFloatingTilesWhileTheMeetingWindowIsAway() {
+        let workplace = (id: String?.none, title: String?("Zoom Workplace"))
+        let floating = (id: String?.none, title: String?("zoom floating video window"))
+        let meeting = (id: String?("zm.meeting.window.main"), title: String?("Zoom Meeting"))
+        #expect(ZoomWindow.choose([workplace, floating]) == 1)
+        #expect(ZoomWindow.choose([floating, workplace, meeting]) == 2)
+        #expect(ZoomWindow.choose([workplace]) == nil)
+    }
 }

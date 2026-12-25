@@ -25,7 +25,7 @@ object to one.
      "ui_language": "en",
      "transcription": { "engine": "whisper", "language": "en" },
      "diarization": { "enabled": true, "identify_speakers": true },
-     "auto_record": { "zoom": true, "telemost": true },
+     "auto_record": { "zoom": true, "telemost": true, "talk": true, "browsers": true },
      "call_names": { "enabled": true, "screen": true },
      "live": { "enabled": true, "remember_voices": true },
      "preferred_input": "built-in",
@@ -46,7 +46,7 @@ object to one.
 | Option | What the user gets |
 |---|---|
 | `diarization` | Remote people as separate speakers instead of one `them`, and names for saved voices |
-| `auto_record` | Zoom and Telemost calls are recorded by themselves, from joining to leaving |
+| `auto_record` | Zoom, Telemost and Kontur Talk calls, and Google Meet, Zoom and Telemost in a browser (needs Accessibility), are recorded by themselves, from joining to leaving |
 | `call_names` | Names from the call window next to what was said; back-to-back Zoom meetings become separate recordings |
 | `live` | A window with the transcript while people are talking |
 | `live.remember_voices` | A voice named once is recognised in later meetings |

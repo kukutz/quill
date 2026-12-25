@@ -6,7 +6,7 @@ import Foundation
 /// make macOS change the global default route; Quill restores only a change
 /// that happened during that setup window and never touches later user edits.
 struct DefaultInputDeviceSnapshot {
-    private let device: AudioDeviceID?
+    let device: AudioDeviceID?
 
     init() {
         device = Self.current()

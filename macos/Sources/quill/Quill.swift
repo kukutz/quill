@@ -323,6 +323,14 @@ final class AppController {
         var automaticServices = Set<CallService>()
         if Config.zoomAutoRecordEnabled() { automaticServices.insert(.zoom) }
         if Config.telemostAutoRecordEnabled() { automaticServices.insert(.telemost) }
+        if Config.talkAutoRecordEnabled() { automaticServices.insert(.talk) }
+        if Config.browserAutoRecordEnabled() {
+            automaticServices.formUnion(CallService.inBrowser)
+            if !AXIsProcessTrusted() {
+                FileHandle.standardError.write(Data(
+                    "accessibility: not granted · calls in browsers can't be told (System Settings → Privacy & Security → Accessibility)\n".utf8))
+            }
+        }
         guard !automaticServices.isEmpty else { return }
         let monitor = CallActivityMonitor(
             enabledServices: automaticServices,
@@ -572,7 +580,8 @@ final class AppController {
             session = newSession
             // Call tiles: who speaks (live voice names) and, in Zoom, when a
             // new meeting starts without the call audio stopping.
-            if Config.callNamesEnabled() {
+            // Browser windows aren't read for names.
+            if Config.callNamesEnabled(), !(origin.service.map(CallService.inBrowser.contains) ?? false) {
                 let roster = CallRoster(service: origin.service)
                 roster.onNewMeeting = { [weak self] in
                     Task { @MainActor in self?.zoomMeetingChanged() }

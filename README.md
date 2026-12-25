@@ -8,7 +8,7 @@ A fully local meeting recorder and transcriber. Quill records your mic and the c
 
 Compared with the [original quill](https://github.com/digimata/quill):
 
-- **Calls record themselves**: Zoom and the Yandex Telemost app, from joining to leaving.
+- **Calls record themselves**: Zoom, Yandex Telemost and Kontur Talk apps, and Google Meet, Zoom and Telemost in a browser, from joining to leaving.
 - **Who said what**: remote voices are told apart and named, from the call window or from voices you saved.
 - **Live transcript** in a window during the meeting, and an optional assistant that answers "what was just said?" through a server you choose.
 - **Your choice of speech model**: Whisper by default, GigaAM for Russian, Parakeet for speed, or a Whisper model of your own.

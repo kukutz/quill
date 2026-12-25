@@ -72,14 +72,21 @@ Each session lands in `~/Recordings/<yyyy.MM.dd-HHmm>/`:
 | `call-tiles.json` | who Zoom or Telemost showed as speaking, over time (names of accounts and rooms); absent without such a call or the permissions |
 | `transcript.json` | canonical transcript — engine provenance + timed, speaker-tagged segments |
 | `transcript.md` | the same transcript rendered for reading |
+| `recording.json` | only while recording: what is needed to finish the session after a crash |
+| `live-voices.json` | names you gave or rejected in the live window, for the final transcript |
 | `transcribe.log` | transcription progress/errors for this session |
 
 Two tracks on purpose: speech models do better on clean single-source audio,
 and mic-vs-system gives a reliable first split — `me` vs the remote side.
 Optional speaker diarization can then split the system track into
-`participant_1`, `participant_2`, and so on. CAF on purpose: unlike m4a, it
-needs no finalization pass — if the process dies mid-meeting, everything
-already written is still readable.
+`participant_1`, `participant_2`, and so on.
+
+While recording, the audio is written as a plain AAC stream (`mic.aac`,
+`system.aac`) that stays playable if quill crashes, is killed or the Mac
+loses power; on stop it is moved into the `.caf` without re-encoding. After such
+an interruption the next launch finishes the recording from what is on disk
+(at most the last moments are missing), marks it `incomplete`, notifies you
+and transcribes it.
 
 ## Settings
 
@@ -402,7 +409,9 @@ Optional, at `~/.config/quill/config.json`:
   switches back when the default input changes within five seconds of a device
   connecting or disconnecting. A Bluetooth headset mic is replaced whenever it
   is the default, even if you picked it, so it is never recorded from. Any other
-  mic you choose yourself in System Settings is left alone. Unset (default)
+  mic you choose yourself in System Settings is left alone. With the lid closed
+  the Mac's own mic delivers only silence, so quill uses another connected one
+  (a headset only if there is nothing else) and goes back when you open the lid. Unset (default)
   means quill never changes the default input.
 - `on_stop` — shell command spawned with the session directory as its
   argument, **after the transcript is written** (or right after recording if
@@ -455,7 +464,8 @@ voices that turn out to be one person are merged. At the end of the recording
 `live.md` is rewritten with the final labels. Labels can still be wrong at the start of a call and
 for similar voices. Click a voice's label in the window to type who it is:
 every line of that voice in this meeting takes the name, voiceprints no longer
-override it, and an empty name brings the number back. With **Remember this voice
+override it. **Someone else** in the same dialog takes a wrong name off when you
+don't know the right one. The final transcript follows both. With **Remember this voice
 for future meetings** ticked, the voice is also saved to the
 voiceprint library under that name (added to an existing profile of the same
 name), so later live windows and offline transcripts recognise it. Only clean

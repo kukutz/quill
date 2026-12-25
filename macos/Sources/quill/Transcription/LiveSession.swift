@@ -16,7 +16,7 @@ struct CapturedBuffer: @unchecked Sendable {
 }
 
 actor LiveSession {
-    private let dir: URL
+    let dir: URL
     private let language: String?
     private let chunkMs: Int
     private var transcript = LiveTranscript()
@@ -152,6 +152,7 @@ actor LiveSession {
         // Keep `speakers` (its model is released): voices can still be
         // named from the window after the call.
         if speakers != nil { rewrite() }
+        await saveHandNames()
         stopped = true
         publish(force: true)
     }
@@ -163,6 +164,7 @@ actor LiveSession {
         transcript.rename(voice)
         if stopped { rewrite() }
         publish(force: true)
+        await saveHandNames()
         guard remember, let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
             return nil
         }
@@ -178,6 +180,23 @@ actor LiveSession {
         case .failed(let reason):
             log("live: couldn't save voice: \(reason)")
             return tr("couldn't remember the voice — see /tmp/quill.err.log", "не удалось запомнить голос — см. /tmp/quill.err.log")
+        }
+    }
+
+    /// Leave the user's corrections for the final transcript.
+    private func saveHandNames() async {
+        guard let judged = await speakers?.judged, judged.contains(where: \.byHand) else { return }
+        let names = HandNames(
+            voices: judged.map { voice in
+                .init(
+                    id: voice.id, by_hand: voice.byHand, name: voice.byHand ? voice.name : nil,
+                    spans: transcript.finals.filter { $0.voiceID == voice.id }
+                        .map { [Int($0.start * 1000), Int($0.end * 1000)] })
+            })
+        do {
+            try names.write(to: dir)
+        } catch {
+            log("live: \(HandNames.fileName) write failed: \(error)")
         }
     }
 

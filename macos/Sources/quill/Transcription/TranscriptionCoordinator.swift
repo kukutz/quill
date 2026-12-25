@@ -195,15 +195,35 @@ actor TranscriptionCoordinator {
         }
         merged.sort { $0.start_ms < $1.start_ms }
 
-        let transcript = Transcript(
+        var transcript = Transcript(
             engine: engine.name,
             model: engine.model,
             created_at: ISO8601DateFormatter().string(from: Date()),
             diarization: diarization,
             segments: merged
         )
+        // Read last: the user may have named voices in the meantime.
+        if let names = HandNames.read(from: dir) { transcript = names.apply(to: transcript) }
         try transcript.write(to: dir, captureStatus: captureStatus)
         log(dir, "done — \(merged.count) segments")
+    }
+
+    /// Bring a finished transcript in line with names given after it was made.
+    /// Without one there is nothing to do: `transcribe` reads them itself.
+    func applyHandNames(to dir: URL) {
+        guard let names = HandNames.read(from: dir),
+            let data = try? Data(contentsOf: dir.appendingPathComponent("transcript.json")),
+            let transcript = try? JSONDecoder().decode(Transcript.self, from: data)
+        else { return }
+        let corrected = names.apply(to: transcript)
+        guard corrected.segments != transcript.segments || corrected.diarization != transcript.diarization else { return }
+        do {
+            let status = (try? SessionMeta.readInputs(from: dir))?.captureStatus
+            try corrected.write(to: dir, captureStatus: status)
+            log(dir, "names given in the live window applied")
+        } catch {
+            log(dir, "couldn't apply names given in the live window: \(error)")
+        }
     }
 
     private func preparedEngine() async throws -> TranscriptionEngine {
@@ -437,6 +457,18 @@ struct Transcript: Codable {
                 match_margin = speaker.match_margin
                 call_tile = speaker.call_tile
             }
+
+            /// Named (or stripped of a wrong name) by the user: no voiceprint
+            /// vouches for the label.
+            init(_ speaker: Speaker, byHand label: String) {
+                id = speaker.id
+                cluster_id = speaker.cluster_id
+                self.label = label
+                profile_id = nil
+                match_distance = nil
+                match_margin = nil
+                call_tile = speaker.call_tile
+            }
         }
 
         let model: String
@@ -528,10 +560,11 @@ struct Transcript: Codable {
     func write(to dir: URL, captureStatus: TrackStatus? = nil) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(self)
-            .write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
         try Data(rendered(title: dir.lastPathComponent, captureStatus: captureStatus).utf8)
             .write(to: dir.appendingPathComponent("transcript.md"), options: .atomic)
+        // Last: its presence means the session needs nothing more.
+        try encoder.encode(self)
+            .write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
     }
 
     func rendered(title: String, captureStatus: TrackStatus? = nil) -> String {

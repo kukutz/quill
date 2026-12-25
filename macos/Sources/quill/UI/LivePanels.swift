@@ -157,22 +157,25 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard let id = Self.voiceID(from: link) else { return false }
-        let current = lastRendered.last { $0.voiceID == id }?.voice ?? tr("speaker", "собеседник")
+        let current = lastRendered.last { $0.voiceID == id }?.voice ?? Self.unnamed
         if let (name, remember) = Self.askName(current: current) { onNameVoice?(id, name, remember) }
         return true
     }
 
+    private static var unnamed: String { tr("speaker", "собеседник") }
+
     /// "Who is this?" with the current label prefilled unless it's a number.
-    /// Returns the typed name ("" to go back to the number) and whether to
-    /// remember the voice; nil if cancelled.
+    /// Returns the typed name ("" to go back to the number, as "Someone else"
+    /// does) and whether to remember the voice; nil if cancelled.
     private static func askName(current: String) -> (String, Bool)? {
         let alert = NSAlert()
         alert.messageText = tr("Who is “\(current)”?", "Кто это — «\(current)»?")
         alert.informativeText = tr(
-            "The name goes on every line of this voice in this meeting. An empty field brings the number back.",
-            "Имя будет у всех реплик этого голоса на этой встрече. Пустое поле вернёт номер.")
+            "The name goes on every line of this voice in this meeting, in the final transcript too.",
+            "Имя будет у всех реплик этого голоса на этой встрече, и в итоговой расшифровке тоже.")
         let field = NSTextField(frame: NSRect(x: 0, y: 30, width: 280, height: 24))
-        field.stringValue = current.hasPrefix(LiveSpeakers.numberedPrefix) ? "" : current
+        let named = !current.hasPrefix(LiveSpeakers.numberedPrefix) && current != unnamed
+        field.stringValue = named ? current : ""
         field.placeholderString = tr("Name", "Имя")
         let remember = NSButton(checkboxWithTitle: tr("Remember this voice for future meetings", "Запомнить голос для следующих встреч"),
             target: nil, action: nil)
@@ -184,9 +187,13 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
         alert.accessoryView = box
         alert.addButton(withTitle: tr("Done", "Готово"))
         alert.addButton(withTitle: tr("Cancel", "Отмена"))
+        // For a wrong name when the right one isn't known.
+        if named { alert.addButton(withTitle: tr("Someone else", "Это кто-то другой")) }
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let answer = alert.runModal()
+        if answer == .alertThirdButtonReturn { return ("", false) }
+        guard answer == .alertFirstButtonReturn else { return nil }
         rememberChoice = remember.state == .on
         return (field.stringValue, remember.state == .on)
     }

@@ -65,6 +65,29 @@ struct PreferredInputGuardTests {
         #expect(replacement(nil, available: [headset, builtIn]) == nil)
     }
 
+    @Test func aClosedLidMovesTheMicElsewhere() {
+        var shut = builtIn
+        shut.isShut = true
+        let headset = Device(id: 2, name: "Example Buds", isBuiltIn: false, isBluetooth: true)
+        let usb = Device(id: 3, name: "Example USB", isBuiltIn: false)
+        let virtual = Device(id: 4, name: "Call App Audio", isBuiltIn: false, isPhysical: false)
+        func shutTarget(_ preference: PreferredInputGuard.Preference?, _ available: [Device]) -> Device? {
+            PreferredInputGuard.shutReplacement(preference: preference, current: shut, available: available)
+        }
+        #expect(shutTarget(.builtIn, [shut, virtual, headset, usb]) == usb)
+        #expect(shutTarget(.builtIn, [shut, virtual, headset]) == headset)
+        #expect(shutTarget(.builtIn, [shut, virtual]) == nil)
+        #expect(shutTarget(.name("Buds"), [shut, usb, headset]) == headset)
+        #expect(shutTarget(nil, [shut, usb]) == nil)
+        #expect(PreferredInputGuard.shutReplacement(preference: .builtIn, current: builtIn, available: [builtIn, usb]) == nil)
+        // The headset isn't traded for the silent mic, but is for a working one.
+        func headsetTarget(_ available: [Device]) -> Device? {
+            PreferredInputGuard.headsetReplacement(preference: .builtIn, current: headset, available: available)
+        }
+        #expect(headsetTarget([shut, headset]) == nil)
+        #expect(headsetTarget([shut, headset, virtual, usb]) == usb)
+    }
+
     @Test func configParsing() {
         #expect(PreferredInputGuard.Preference(config: "built-in") == .builtIn)
         #expect(PreferredInputGuard.Preference(config: " MacBook ") == .name("MacBook"))

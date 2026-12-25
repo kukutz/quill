@@ -16,6 +16,12 @@
   you configure (opt-in, no default server).
 - Added speaker names from the Zoom and Telemost windows, in the live window and
   the final transcript, and splitting of back-to-back Zoom meetings (opt-in).
+- Recordings survive a crash, a kill or a power loss: the next launch finishes
+  and transcribes them. Before, such a recording was lost.
+- Names given in the live window now reach the final transcript, and a wrong one
+  can be taken off with "Someone else".
+- With the lid closed, another microphone is used instead of the built-in one,
+  which is silent then (with a preferred microphone set).
 - Added limits for forgotten manual recordings (opt-in), and a clean stop
   before the disk runs out.
 - Added [AGENTS.md](AGENTS.md): what an AI agent should turn on when it sets quill

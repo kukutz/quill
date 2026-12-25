@@ -90,6 +90,12 @@ struct VoiceClusters: Sendable {
         return LiveVoice(id: id, label: label, named: true)
     }
 
+    /// What the user said about each voice still standing: by hand or not, and
+    /// the name if there is one.
+    var judged: [(id: Int, byHand: Bool, name: String?)] {
+        voices.indices.filter { !voices[$0].merged }.map { ($0, voices[$0].manual, voices[$0].name) }
+    }
+
     /// Hand-given or voiceprint name, else the tile's name, else a number.
     private func label(_ id: Int) -> String {
         if let name = voices[id].name { return name }
@@ -395,6 +401,8 @@ actor LiveSpeakers {
     func name(_ id: Int, as name: String?) -> LiveVoice? {
         clusters.name(id, as: name)
     }
+
+    var judged: [(id: Int, byHand: Bool, name: String?)] { clusters.judged }
 
     enum Remembered: Equatable, Sendable {
         case saved(seconds: Double)

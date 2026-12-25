@@ -132,8 +132,8 @@ final class RecordingSessionTests: QuillTestCase {
         // Mic stalls; system keeps writing. Detection rotates the mic once.
         mic.writes(first: 500, last: 1000)
         tick(session, at: 6000, micStalled: true)
-        XCTAssertEqual(mic.startedFiles, ["mic.caf", "mic-002.caf"])
-        XCTAssertEqual(system.startedFiles, ["system.caf"])
+        XCTAssertEqual(mic.startedFiles, ["mic.aac", "mic-002.aac"])
+        XCTAssertEqual(system.startedFiles, ["system.aac"])
 
         // Replacement segment stabilizes; later stop is a recovered session.
         for ms in stride(from: 7000, through: 13000, by: 1000) {
@@ -222,7 +222,7 @@ final class RecordingSessionTests: QuillTestCase {
         let session = try makeSession()
         XCTAssertThrowsError(try session.start())
         // System started first and must be torn down again.
-        XCTAssertEqual(system.startedFiles, ["system.caf"])
+        XCTAssertEqual(system.startedFiles, ["system.aac"])
         XCTAssertNil(system.stop())  // already stopped by rollback
     }
 }

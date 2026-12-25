@@ -1,5 +1,6 @@
 import CoreAudio
 import Foundation
+import IOKit
 
 /// Keeps a preferred microphone as the macOS default input when a device
 /// connecting takes it over on its own.
@@ -31,6 +32,7 @@ final class PreferredInputGuard {
         }
 
         func matches(_ device: InputDevice) -> Bool {
+            guard !device.isShut else { return false }
             switch self {
             case .builtIn: return device.isBuiltIn
             case .name(let name): return device.name.localizedCaseInsensitiveContains(name)
@@ -43,6 +45,24 @@ final class PreferredInputGuard {
         let name: String
         let isBuiltIn: Bool
         var isBluetooth = false
+        /// The Mac's own mic with the lid closed: macOS still lists it, but the
+        /// hardware is cut off and it delivers silence.
+        var isShut = false
+        /// A microphone plugged into this Mac, unlike the virtual devices of
+        /// call apps or a phone nearby: fit to be chosen unasked.
+        var isPhysical = true
+    }
+
+    /// The microphone to use while the lid keeps the current one shut: the
+    /// preferred one, else any other real one, a headset only as the last
+    /// resort (a poor microphone beats silence).
+    nonisolated static func shutReplacement(
+        preference: Preference?, current: InputDevice?, available: [InputDevice]
+    ) -> InputDevice? {
+        guard let preference, current?.isShut == true else { return nil }
+        let working = available.filter { !$0.isShut && $0.isPhysical }
+        return available.first(where: preference.matches)
+            ?? working.first { !$0.isBluetooth } ?? working.first
     }
 
     /// What to use instead of the current default when that is a Bluetooth
@@ -55,18 +75,22 @@ final class PreferredInputGuard {
         guard let preference, let current, current.isBluetooth, !preference.matches(current)
         else { return nil }
         return available.first { preference.matches($0) && !$0.isBluetooth }
+            // The lid shuts the preferred one: any other wired mic will do.
+            ?? (available.contains(where: \.isShut)
+                ? available.first { !$0.isShut && $0.isPhysical && !$0.isBluetooth } : nil)
     }
 
-    /// Replace a headset default right now and wait until macOS has switched.
+    /// Replace a headset or shut default right now and wait until macOS has switched.
     /// The recorder calls this before it touches the input: headphones that
     /// connect just before a recording would beat the listeners. (Pointing an
     /// engine at another device instead raises an exception when its tap's
     /// format differs, and still wakes the headset.)
-    nonisolated static func replaceHeadsetNow() {
+    nonisolated static func fixDefaultNow() {
+        let preference = Preference(config: Config.preferredInput())
+        let (current, available) = (defaultInput(), inputDevices())
         guard
-            let target = headsetReplacement(
-                preference: Preference(config: Config.preferredInput()),
-                current: defaultInput(), available: inputDevices())
+            let target = headsetReplacement(preference: preference, current: current, available: available)
+                ?? shutReplacement(preference: preference, current: current, available: available)
         else { return }
         makeDefault(target)
         let deadline = Date().addingTimeInterval(1)
@@ -102,6 +126,9 @@ final class PreferredInputGuard {
         {
             return replacement
         }
+        if let replacement = shutReplacement(preference: preference, current: current, available: available) {
+            return replacement
+        }
         guard let lastDeviceListChange, let lastDefaultChange else { return nil }
         guard abs(lastDefaultChange.timeIntervalSince(lastDeviceListChange)) <= window else {
             return nil
@@ -115,6 +142,10 @@ final class PreferredInputGuard {
     private var lastDeviceListChange: Date?
     private var lastDefaultChange: Date?
     private var pending: DispatchWorkItem?
+    private var lidTimer: Timer?
+    private var lidClosed = PreferredInputGuard.isLidClosed()
+    /// The mic was moved off the built-in one because of the lid.
+    private var movedForLid = false
     private var listeners: [(AudioObjectPropertySelector, AudioObjectPropertyListenerBlock)] = []
 
     init(preference: Preference) {
@@ -128,9 +159,29 @@ final class PreferredInputGuard {
         FileHandle.standardError.write(
             Data("input guard: preferring \(preference) · current default \(current)\n".utf8))
         check()
+        // The lid changes no device, so nothing would tell; asking is cheap.
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkLid() }
+        }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        lidTimer = timer
+    }
+
+    private func checkLid() {
+        let closed = Self.isLidClosed()
+        guard closed != lidClosed else { return }
+        lidClosed = closed
+        if closed {
+            check()
+        } else if movedForLid {
+            movedForLid = false
+            if let target = Self.inputDevices().first(where: preference.matches) { Self.makeDefault(target) }
+        }
     }
 
     func stop() {
+        lidTimer?.invalidate()
         for (selector, block) in listeners {
             var address = Self.address(selector)
             AudioObjectRemovePropertyListenerBlock(
@@ -174,10 +225,11 @@ final class PreferredInputGuard {
     }
 
     private func check() {
+        let current = Self.defaultInput()
         guard
             let target = Self.restoreTarget(
                 preference: preference,
-                current: Self.defaultInput(),
+                current: current,
                 available: Self.inputDevices(),
                 lastDeviceListChange: lastDeviceListChange,
                 lastDefaultChange: lastDefaultChange,
@@ -186,6 +238,7 @@ final class PreferredInputGuard {
         else { return }
         // One restore per burst: a later burst needs a fresh device change.
         lastDefaultChange = nil
+        if current?.isShut == true { movedForLid = true }
         Self.makeDefault(target)
     }
 
@@ -236,11 +289,38 @@ final class PreferredInputGuard {
         var transport: UInt32 = 0
         size = UInt32(MemoryLayout<UInt32>.size)
         AudioObjectGetPropertyData(id, &transportAddress, 0, nil, &size, &transport)
+        let isBluetooth =
+            transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
         return InputDevice(
             id: id, name: cfName as String,
             isBuiltIn: transport == kAudioDeviceTransportTypeBuiltIn,
-            isBluetooth: transport == kAudioDeviceTransportTypeBluetooth
-                || transport == kAudioDeviceTransportTypeBluetoothLE)
+            isBluetooth: isBluetooth,
+            isShut: uid(id) == "BuiltInMicrophoneDevice" && isLidClosed(),
+            isPhysical: isBluetooth
+                || [
+                    kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeHDMI,
+                    kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeThunderbolt,
+                    kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypePCI,
+                ].contains(transport))
+    }
+
+    /// By this and not the transport: a wired headset in the jack is built-in
+    /// too and works with the lid closed.
+    nonisolated private static func uid(_ id: AudioDeviceID) -> String? {
+        var address = address(kAudioDevicePropertyDeviceUID)
+        var uid: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &uid) == noErr else { return nil }
+        return uid?.takeRetainedValue() as String?
+    }
+
+    /// False on a Mac without a lid.
+    nonisolated static func isLidClosed() -> Bool {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return false }
+        defer { IOObjectRelease(root) }
+        let state = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
+        return state?.takeRetainedValue() as? Bool ?? false
     }
 
     nonisolated private static func hasInput(_ id: AudioDeviceID) -> Bool {

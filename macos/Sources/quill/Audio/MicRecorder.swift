@@ -92,8 +92,9 @@ final class MicRecorder: TrackRecorder, @unchecked Sendable {
         onEvent: @escaping @Sendable (RecorderEvent) -> Void
     ) throws {
         // Opening a Bluetooth headset mic would drop the headphones into the
-        // hands-free profile. Before the snapshot, so it isn't undone.
-        PreferredInputGuard.replaceHeadsetNow()
+        // hands-free profile, and a closed lid silences the built-in one.
+        // Before the snapshot, so it isn't undone.
+        PreferredInputGuard.fixDefaultNow()
         let selectedInput = DefaultInputDeviceSnapshot()
         defer { selectedInput.restoreIfChanged(context: "microphone startup") }
 

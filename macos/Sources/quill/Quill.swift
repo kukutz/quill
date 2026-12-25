@@ -239,9 +239,12 @@ final class AppController {
         menuBar.onToggleLive = { [weak self] in self?.livePanel?.toggle() }
         menuBar.onAsk = { [weak self] in self?.ask(nil) }
         menuBar.update(.idle)
+        // Before a call can start a recording of this process.
+        let interrupted = SessionRecovery.interrupted(in: root)
         configure()
 
         BackgroundWork.start { [transcription, root] in
+            for dir in interrupted { Self.recover(dir) }
             await transcription.setStatusHandler { status in
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
@@ -250,6 +253,20 @@ final class AppController {
                 }
             }
             await transcription.resumePending(root: root)
+        }
+    }
+
+    nonisolated private static func recover(_ dir: URL) {
+        do {
+            guard try SessionRecovery.recover(dir) else { return }
+            FileHandle.standardError.write(Data("recovered an interrupted recording · \(dir.path)\n".utf8))
+            notifyUser(
+                title: tr("quill — recording saved", "quill — запись спасена"),
+                body: tr(
+                    "quill stopped unexpectedly during \(dir.lastPathComponent). What was recorded before that is kept and will be transcribed.",
+                    "Во время записи \(dir.lastPathComponent) quill внезапно остановился. Всё записанное до этого сохранено и будет расшифровано."))
+        } catch {
+            FileHandle.standardError.write(Data("couldn't recover \(dir.path): \(error)\n".utf8))
         }
     }
 
@@ -369,10 +386,11 @@ final class AppController {
             if Config.liveSpeakers() {
                 panel.onNameVoice = { [weak self] id, name, remember in
                     guard let session = self?.live ?? self?.lastLive else { return }
-                    Task {
+                    Task { [transcription = self?.transcription] in
                         if let note = await session.nameVoice(id: id, name: name, remember: remember) {
                             await MainActor.run { self?.livePanel?.flash(note) }
                         }
+                        await transcription?.applyHandNames(to: session.dir)
                     }
                 }
             }
@@ -479,7 +497,11 @@ final class AppController {
     private func stopLive() {
         guard let session = live else { return }
         live = nil
-        Task { await session.stop() }
+        Task { [transcription] in
+            await session.stop()
+            // The final transcript of a short recording may be ready already.
+            await transcription.applyHandNames(to: session.dir)
+        }
     }
 
     /// Hotkey or menu: summarize the last two minutes, or answer a typed

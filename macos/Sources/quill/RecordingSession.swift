@@ -1,7 +1,8 @@
 import Foundation
 
 /// One meeting recording: a timestamped folder holding two independent tracks
-/// (mic = you, system = them) plus a meta.json written on clean stop. Tracks
+/// (mic = you, system = them) plus a meta.json written on stop, or by
+/// `SessionRecovery` after a crash. Tracks
 /// are separate on purpose — whisper does better on clean single-source audio,
 /// and two tracks give free two-party diarization.
 ///
@@ -79,6 +80,7 @@ final class RecordingSession {
     private var watchdog: Timer?
     private var live = false
     private var lastPublished = CaptureStatus.allHealthy
+    private var journal: SessionJournal?
 
     private static let folderFormat: DateFormatter = {
         let f = DateFormatter()
@@ -171,6 +173,11 @@ final class RecordingSession {
                 ))
         }
         trackMetas.sort { $0.kind == .mic && $1.kind != .mic }
+        for t in trackMetas.indices {
+            for s in trackMetas[t].segments.indices {
+                trackMetas[t].segments[s].file = SegmentArchive.finish(trackMetas[t].segments[s].file, in: dir)
+            }
+        }
 
         let ended = Date()
         let iso = ISO8601DateFormatter()
@@ -184,6 +191,7 @@ final class RecordingSession {
         )
         do {
             try meta.write(to: dir)
+            SessionJournal.remove(from: dir)
         } catch {
             FileHandle.standardError.write(Data("meta.json write failed: \(error)\n".utf8))
         }
@@ -208,7 +216,33 @@ final class RecordingSession {
             }
         }
         checkSystemSilence(nowMs: now)
+        updateJournal()
         publishStatus()
+    }
+
+    /// Note a new segment on disk once its first sound has arrived.
+    private func updateJournal() {
+        let iso = ISO8601DateFormatter()
+        let current = SessionJournal(
+            pid: getpid(), started: iso.string(from: startedAt),
+            tracks: tracks.map { track in
+                let kind = track.recorder.kind
+                var segments = track.segments.map {
+                    SessionJournal.Segment(file: $0.file, start_offset_ms: $0.start_offset_ms)
+                }
+                let open = kind.segmentFile(index: track.segmentIndex)
+                if let first = track.recorder.telemetry().firstWriteMs, segments.last?.file != open {
+                    segments.append(.init(file: open, start_offset_ms: first))
+                }
+                return .init(kind: kind, segments: segments)
+            })
+        guard current != journal else { return }
+        do {
+            try current.write(to: dir)
+            journal = current
+        } catch {
+            FileHandle.standardError.write(Data("\(SessionJournal.fileName) write failed: \(error)\n".utf8))
+        }
     }
 
     /// How long both tracks have been below the audible level.
@@ -274,7 +308,7 @@ final class RecordingSession {
     private func startSegment(_ track: TrackState) throws {
         let kind = track.recorder.kind
         let name = kind.segmentFile(index: track.segmentIndex)
-        let url = dir.appendingPathComponent(name)
+        let url = dir.appendingPathComponent(SegmentArchive.recordingName(for: name))
         try track.recorder.start(url: url, clock: clock) { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.handle(event, on: kind)
@@ -370,7 +404,7 @@ final class RecordingSession {
         guard let first = stats.firstWriteMs, stats.framesWritten > 0 else { return }
         track.segments.append(
             SessionMeta.Segment(
-                file: stats.file,
+                file: SegmentArchive.finalName(for: stats.file),
                 start_offset_ms: first,
                 end_offset_ms: stats.lastBufferEndMs ?? first,
                 frames_written: stats.framesWritten,

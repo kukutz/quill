@@ -72,8 +72,8 @@ final class AtomicFlag: @unchecked Sendable {
 
 /// The segment a recorder is currently writing, readable from any thread.
 /// `stop()` uses it to close the file before asking Core Audio to stop: an
-/// engine or device stop can block indefinitely, and a file left open by a
-/// wedged teardown has no packet table and decodes to nothing (#78).
+/// engine or device stop can block indefinitely, and the end of a file left
+/// open by a wedged teardown would be lost (#78).
 final class ActiveSegment: @unchecked Sendable {
     private let lock = NSLock()
     private var segment: SegmentFile?
@@ -152,7 +152,7 @@ final class SegmentFile: @unchecked Sendable {
         return nil
     }
 
-    /// Invalidate and release the file (CAF needs no finalization pass), then
+    /// Invalidate and release the file (`SegmentArchive` repacks it later), then
     /// return the segment's final telemetry. After this returns, no callback
     /// can touch the file.
     func finish() -> TelemetrySnapshot {

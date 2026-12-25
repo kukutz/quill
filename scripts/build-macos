@@ -11,8 +11,29 @@ swift build -c release "$@"
 # grants (Accessibility for Zoom speaker names) survive rebuilds; an ad-hoc
 # signature changes with every build and the grant is lost.
 identity=${QUILL_SIGN_IDENTITY:-quill local signing}
-if security find-certificate -c "$identity" >/dev/null 2>&1; then
-    codesign -f -s "$identity" --identifier quill .build/release/quill
-else
-    echo "build-macos: no \"$identity\" certificate; binary stays ad-hoc signed" >&2
+if ! security find-certificate -c "$identity" >/dev/null 2>&1; then
+    echo "build-macos: no \"$identity\" certificate; signing ad hoc" >&2
+    identity=-
 fi
+codesign -f -s "$identity" --identifier quill .build/release/quill
+
+# Quill.app: the same binary with an icon.
+app=.build/release/Quill.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp .build/release/quill "$app/Contents/MacOS/quill"
+cp Resources/AppIcon.icns "$app/Contents/Resources/"
+cp Sources/quill/Info.plist "$app/Contents/Info.plist"
+version=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' ../CHANGELOG.md | head -1)
+set_key() { plutil -replace "$1" "-$2" "$3" "$app/Contents/Info.plist"; }
+set_key CFBundleExecutable string quill
+set_key CFBundlePackageType string APPL
+set_key CFBundleDisplayName string Quill
+set_key CFBundleIconFile string AppIcon
+set_key CFBundleShortVersionString string "${version:-0}"
+set_key CFBundleVersion string "$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+set_key LSMinimumSystemVersion string 15.0
+# Lives in the menu bar, not in the Dock.
+set_key LSUIElement bool true
+codesign -f -s "$identity" "$app"
+echo "built $repo_root/macos/$app"

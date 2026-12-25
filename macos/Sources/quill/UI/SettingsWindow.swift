@@ -118,6 +118,20 @@ final class SettingsStore: ObservableObject {
         loadVoices()
     }
 
+    var opensAtLogin: Binding<Bool> {
+        Binding {
+            LoginAgent().isOn
+        } set: { [weak self] on in
+            do {
+                try on ? LoginAgent().turnOn() : LoginAgent().turnOff()
+                self?.problem = nil
+            } catch {
+                self?.problem = "\(error)"
+            }
+            self?.revision += 1
+        }
+    }
+
     func set(_ path: String, _ value: Any?) { edit { try $0.set(path, to: value) } }
 
     func chooseModel(engine: String, value: String) { edit { try $0.chooseModel(engine: engine, value: value) } }
@@ -260,6 +274,7 @@ struct SettingsView: View {
                 Text(verbatim: "English").tag("en")
                 Text(verbatim: "Русский").tag("ru")
             }
+            Toggle(tr("Open at login", "Открывать при входе в систему"), isOn: store.opensAtLogin)
             LabeledContent(tr("Recordings folder", "Папка записей")) {
                 HStack {
                     Text(verbatim: (Config.resolveRoot(cliOverride: nil).path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)

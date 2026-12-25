@@ -16,6 +16,9 @@ object to one.
    sudo ./scripts/install-macos   # the user types the password
    ```
 
+   Quill.app goes to `/Applications`; sudo is only for the `quill` command.
+   Without it, call `/Applications/Quill.app/Contents/MacOS/quill`.
+
 2. Merge this into `~/.config/quill/config.json`. If the file exists, keep
    what is in it, unknown keys included. Replace the languages and names with the
    user's own, leave out what they declined:

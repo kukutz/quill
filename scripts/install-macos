@@ -1,24 +1,59 @@
 #!/bin/sh
+# Puts Quill.app into /Applications and the quill command on the PATH. Only the
+# command needs sudo; without it everything else is still installed.
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(dirname -- "$script_dir")
-install_dir=${QUILL_INSTALL_DIR:-/usr/local/bin}
-binary="$repo_root/macos/.build/release/quill"
+app_dir=${QUILL_APP_DIR:-/Applications}
+command_dir=${QUILL_INSTALL_DIR:-/usr/local/bin}
+built="$repo_root/macos/.build/release/Quill.app"
+app="$app_dir/Quill.app"
 
-if [ ! -x "$binary" ]; then
-    printf 'release binary not found; run ./scripts/build-macos first\n' >&2
+if [ ! -d "$built" ]; then
+    printf 'Quill.app not found; run ./scripts/build-macos first\n' >&2
     exit 1
 fi
 
-# Overwriting a running signed executable in place can get the old process
-# killed by code-signing checks. Stop the LaunchAgent, then swap atomically.
-user_id=${SUDO_UID:-$(id -u)}
-launchctl bootout "gui/$user_id/com.digimata.quill" 2>/dev/null || true
+link_command() {
+    mkdir -p "$command_dir" 2>/dev/null &&
+        ln -sfn "$app/Contents/MacOS/quill" "$command_dir/quill" 2>/dev/null
+}
 
-install -d "$install_dir"
-install -m 755 "$binary" "$install_dir/quill.new"
-mv -f "$install_dir/quill.new" "$install_dir/quill"
+# The app and its LaunchAgent belong to the user, not to root.
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+    link_command
+    exec sudo -u "$SUDO_USER" -H env QUILL_APP_DIR="$app_dir" QUILL_INSTALL_DIR="$command_dir" "$0"
+fi
 
-printf 'installed quill to %s/quill\n' "$install_dir"
-printf 'start it again with: quill install --launch-at-login\n'
+# Quit the running copy: it finishes its recording first. Then swap the whole
+# app, since changing a running signed program in place can get it killed.
+agent="$HOME/Library/LaunchAgents/com.digimata.quill.plist"
+launchctl bootout "gui/$(id -u)/com.digimata.quill" 2>/dev/null || true
+if pkill -TERM -f "^$app/Contents/MacOS/quill" 2>/dev/null; then
+    tries=0
+    while pgrep -f "^$app/Contents/MacOS/quill" >/dev/null && [ $tries -lt 20 ]; do
+        sleep 0.5
+        tries=$((tries + 1))
+    done
+fi
+
+mkdir -p "$app_dir"
+rm -rf "$app.new"
+cp -R "$built" "$app.new"
+rm -rf "$app"
+mv "$app.new" "$app"
+printf 'installed %s\n' "$app"
+
+if [ "$(readlink "$command_dir/quill" 2>/dev/null)" = "$app/Contents/MacOS/quill" ] || link_command; then
+    printf 'installed the command %s/quill\n' "$command_dir"
+else
+    printf 'for the quill command, run this script with sudo\n'
+fi
+
+# An agent from before points at the old program.
+if [ -f "$agent" ]; then
+    "$app/Contents/MacOS/quill" install --launch-at-login
+else
+    printf 'open Quill from Applications; Settings has "Open at login"\n'
+fi

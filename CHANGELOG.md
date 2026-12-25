@@ -4,6 +4,9 @@
 
 - **Changed default:** recordings are transcribed with Whisper instead of
   Parakeet. Set `transcription.engine` to `"parakeet"` to keep the old one.
+- Added Quill.app: open it from Applications, without a terminal. "Open at login"
+  is in Settings, and a second copy never starts. Installing it over the bare
+  binary makes macOS ask for the permissions once more.
 - Added a Settings window for the main options in `config.json`, in English or
   Russian.
 - Added GigaAM v4 as an engine for Russian, with a checked one-step download
@@ -25,7 +28,7 @@
 - With the lid closed, another microphone is used instead of the built-in one,
   which is silent then (with a preferred microphone set).
 - Fixed the microphone track staying empty while another app has the built-in
-  microphone in voice processing (Safari in a call).
+  microphone in voice processing (Safari or Firefox in a call).
 - Added limits for forgotten manual recordings (opt-in), and a clean stop
   before the disk runs out.
 - Added [AGENTS.md](AGENTS.md): what an AI agent should turn on when it sets quill

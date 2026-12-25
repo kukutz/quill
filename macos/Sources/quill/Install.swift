@@ -1,17 +1,13 @@
 import ArgumentParser
 import Foundation
 
-/// Manage quill's LaunchAgent so the daemon starts at login.
-///
-/// We deliberately do NOT use SMAppService.mainApp here — that requires a full
-/// .app bundle. Since quill ships as a single binary in /usr/local/bin, a
-/// plain LaunchAgent plist is the simpler, more honest mechanism.
+/// Manage quill's LaunchAgent so it starts at login.
 struct Install: ParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Install or remove the launch-at-login LaunchAgent."
     )
 
-    @Flag(name: .long, help: "Register quill to start at login.")
+    @Flag(name: .long, help: "Start quill now and at every login.")
     var launchAtLogin: Bool = false
 
     @Flag(name: .long, help: "Remove the launch-at-login agent.")
@@ -25,102 +21,33 @@ struct Install: ParsableCommand {
                 ))
             throw ExitCode(64)
         }
-
+        let login = LoginAgent()
         if uninstall {
-            try removeAgent()
-        } else {
-            try writeAgent()
+            guard login.isOn else {
+                print("nothing to remove (no agent at \(login.plist.path))")
+                return
+            }
+            _ = runLaunchctl(["bootout", "gui/\(getuid())", login.plist.path])
+            try login.turnOff()
+            print("✓ launch-at-login removed")
+            return
         }
-    }
 
-    // MARK: -
-
-    private static let label = "com.digimata.quill"
-
-    private var plistURL: URL {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return
-            home
-            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-            .appendingPathComponent("\(Self.label).plist")
-    }
-
-    private func writeAgent() throws {
-        let binary = try resolveBinaryPath()
-
-        let plist: [String: Any] = [
-            "Label": Self.label,
-            "ProgramArguments": [binary, "run"],
-            "RunAtLoad": true,
-            "KeepAlive": ["SuccessfulExit": false] as [String: Any],
-            "ProcessType": "Interactive",
-            "StandardOutPath": "/tmp/quill.out.log",
-            "StandardErrorPath": "/tmp/quill.err.log",
-        ]
-
-        let url = plistURL
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let data = try PropertyListSerialization.data(
-            fromPropertyList: plist,
-            format: .xml,
-            options: 0
-        )
-        try data.write(to: url, options: .atomic)
-
+        try login.turnOn()
         // Best-effort bootstrap; ignore failure if already loaded.
-        _ = runLaunchctl(["bootout", "gui/\(uid())", url.path])
-        let result = runLaunchctl(["bootstrap", "gui/\(uid())", url.path])
+        _ = runLaunchctl(["bootout", "gui/\(getuid())", login.plist.path])
+        let result = runLaunchctl(["bootstrap", "gui/\(getuid())", login.plist.path])
         if result.status != 0 {
             FileHandle.standardError.write(
                 Data(
                     "warning: launchctl bootstrap exited \(result.status):\n\(result.stderr)\n".utf8
                 ))
         }
-
         print("✓ launch-at-login installed")
-        print("  plist:  \(url.path)")
-        print("  binary: \(binary)")
-        print("  logs:   /tmp/quill.out.log, /tmp/quill.err.log")
+        print("  plist:  \(login.plist.path)")
+        print("  binary: \(login.program.path)")
+        print("  logs:   /tmp/quill.out.log, \(RunningCopy.log)")
     }
-
-    private func removeAgent() throws {
-        let url = plistURL
-        if FileManager.default.fileExists(atPath: url.path) {
-            _ = runLaunchctl(["bootout", "gui/\(uid())", url.path])
-            try FileManager.default.removeItem(at: url)
-            print("✓ launch-at-login removed")
-        } else {
-            print("nothing to remove (no agent at \(url.path))")
-        }
-    }
-
-    private func resolveBinaryPath() throws -> String {
-        // /usr/local/bin/quill is the canonical install path. Honor a real
-        // location if running from elsewhere (e.g. dev).
-        let candidate = "/usr/local/bin/quill"
-        if FileManager.default.isExecutableFile(atPath: candidate) {
-            return candidate
-        }
-        // Fall back to the running executable's resolved path.
-        let argv0 = CommandLine.arguments.first ?? "quill"
-        if argv0.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: argv0) {
-            FileHandle.standardError.write(
-                Data(
-                    "note: /usr/local/bin/quill not found; using \(argv0)\n".utf8
-                ))
-            return argv0
-        }
-        FileHandle.standardError.write(
-            Data(
-                "couldn't locate the quill binary. install it to /usr/local/bin/quill first.\n".utf8
-            ))
-        throw ExitCode(1)
-    }
-
-    private func uid() -> uid_t { getuid() }
 
     private func runLaunchctl(_ args: [String]) -> (status: Int32, stderr: String) {
         let task = Process()
@@ -141,5 +68,44 @@ struct Install: ParsableCommand {
                 encoding: .utf8
             ) ?? ""
         return (task.terminationStatus, err)
+    }
+}
+
+/// The LaunchAgent's file. A plain one rather than `SMAppService`: it works for
+/// the bare binary as well as for Quill.app, and starts quill again if it
+/// crashes. A change of the file alone counts from the next login.
+struct LoginAgent {
+    static let label = "com.digimata.quill"
+
+    var plist = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    var program = Self.ownProgram()
+
+    var isOn: Bool { FileManager.default.fileExists(atPath: plist.path) }
+
+    func turnOn() throws {
+        let contents: [String: Any] = [
+            "Label": Self.label,
+            "ProgramArguments": [program.path, "run"],
+            "RunAtLoad": true,
+            "KeepAlive": ["SuccessfulExit": false] as [String: Any],
+            "ProcessType": "Interactive",
+            "StandardOutPath": "/tmp/quill.out.log",
+            "StandardErrorPath": RunningCopy.log,
+        ]
+        try FileManager.default.createDirectory(
+            at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: contents, format: .xml, options: 0)
+            .write(to: plist, options: .atomic)
+    }
+
+    func turnOff() throws {
+        if isOn { try FileManager.default.removeItem(at: plist) }
+    }
+
+    /// This very program, past the `quill` link on the PATH: macOS gives
+    /// Quill.app its permissions only when it runs from inside the bundle.
+    private static func ownProgram() -> URL {
+        (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
     }
 }

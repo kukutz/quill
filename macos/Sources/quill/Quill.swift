@@ -44,10 +44,19 @@ struct Run: AsyncParsableCommand {
 
     /// Kept alive for the process lifetime (runMain returns before the loop).
     @MainActor private static var controller: AppController?
+    @MainActor private static var delegate: RunningCopy.Delegate?
     @MainActor private static var signalSources: [DispatchSourceSignal] = []
 
     @MainActor
     private func runMain() throws {
+        let byIcon = RunningCopy.isOpenedByIcon()
+        guard RunningCopy.claim() else {
+            FileHandle.standardError.write(Data("quill is already running\n".utf8))
+            RunningCopy.askToShow()
+            throw ExitCode.success
+        }
+        // The Finder leaves nowhere to write to.
+        if byIcon { freopen(RunningCopy.log, "a", stderr) }
         let root = Config.resolveRoot(cliOverride: out)
 
         // Non-blocking: permissions prompt on first recording, so warnings at
@@ -66,7 +75,7 @@ struct Run: AsyncParsableCommand {
             }
             notifyUser(
                 title: "quill can't start",
-                body: failed.joined(separator: "; ") + " — fix it, then run quill install --launch-at-login",
+                body: failed.joined(separator: "; ") + " — fix it, then start quill again",
                 wait: true
             )
             throw ExitCode.success
@@ -77,6 +86,11 @@ struct Run: AsyncParsableCommand {
 
         let controller = AppController(cliRoot: out)
         Self.controller = controller
+        let delegate = RunningCopy.Delegate { controller.showSettings() }
+        app.delegate = delegate
+        Self.delegate = delegate
+        // Otherwise a click would seem to do nothing but add a small feather.
+        if byIcon { controller.showSettings() }
 
         // ^C and `launchctl bootout`/stop (SIGTERM) both close the recording
         // cleanly: an unfinished CAF has no packet table and is unreadable.
@@ -272,7 +286,7 @@ final class AppController {
 
     // MARK: Settings
 
-    private func showSettings() {
+    func showSettings() {
         let window = settingsWindow ?? SettingsWindow()
         settingsWindow = window
         window.onChange = { [weak self] in self?.settingsChanged() }

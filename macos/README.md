@@ -6,20 +6,28 @@ stop, quill transcribes both on-device and writes a speaker-tagged transcript.
 Nothing leaves the machine, unless you turn on the optional assistant and give
 it a server to ask.
 
-The macOS implementation is a single Swift binary with a menu-bar tray and no
-app bundle.
+The macOS implementation is a single Swift binary with a menu-bar tray, wrapped
+in Quill.app; the `quill` command is the same binary.
 
 ## Install
 
 ```sh
 cd quill
 ./scripts/build-macos
-# Stops a running LaunchAgent before replacing its signed executable.
-sudo ./scripts/install-macos
-quill install --launch-at-login   # optional — runs in the background on login
+./scripts/install-macos   # with sudo, also puts the quill command on the PATH
 ```
 
-`build-macos` signs the binary with a code-signing certificate named
+`install-macos` quits a running Quill, puts the new one into `/Applications`
+(`QUILL_APP_DIR`) and, with sudo, links `/usr/local/bin/quill`
+(`QUILL_INSTALL_DIR`) to it. Without the link the command is
+`/Applications/Quill.app/Contents/MacOS/quill`.
+
+Coming from the version without an app: quit quill if it runs in a terminal,
+then install as above. An existing LaunchAgent is moved to the app. macOS asks
+for the permissions again, once: they belonged to the old file or to the
+terminal. Remove the old `quill` entries in System Settings.
+
+`build-macos` signs the app with a code-signing certificate named
 `quill local signing` (override with `QUILL_SIGN_IDENTITY`) when the keychain
 has one; otherwise it stays ad-hoc signed. macOS ties privacy grants such as
 Accessibility to the signature, and an ad-hoc one changes with every build,
@@ -39,7 +47,11 @@ transcription speed.
 
 ## How to use
 
-1. **Run it** (`quill` in a terminal, or the LaunchAgent).
+1. **Open Quill** from Applications, Spotlight or Launchpad. It has no Dock icon:
+   opening it shows Settings, and the feather stays in the menu bar. Opening it
+   again brings Settings back; a second copy never starts. **Settings → General →
+   Open at login** starts it with the Mac, and again if it crashes. `quill` in a
+   terminal works too, for as long as the terminal is open.
 2. **Click the feather in the menu bar → Start recording.** First use prompts
    for microphone and System Audio Recording permissions. While recording, the
    icon turns red with a running elapsed counter, and macOS shows the purple
@@ -610,8 +622,8 @@ quill voices enroll <name> <audio...>
 quill voices label <session-dir> <participant_N> <name>
 quill voices list
 quill voices remove <name-or-id>
-quill install --launch-at-login
-quill install --uninstall
+quill install --launch-at-login   # the same as "Open at login", and start now
+quill install --uninstall         # undo it and quit
 quill setup-gigaam [--use]   # download the GigaAM engine
 quill assist-token --from-env MY_TOKEN   # store the assistant's token
 quill live-test <audio>      # streaming-model speed/accuracy on a file
@@ -660,4 +672,5 @@ quill live-replay <session> --out <dir> [--ask]  # replay a recording live
   audio, not when the meeting window opens. Calls joined without computer audio
   are intentionally ignored.
 - The binary embeds its Info.plist (`__TEXT,__info_plist`) so TCC can
-  attribute permissions to quill itself when running as a LaunchAgent.
+  attribute permissions to quill itself when the bare binary runs as a
+  LaunchAgent.

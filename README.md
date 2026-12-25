@@ -8,6 +8,7 @@ A fully local meeting recorder and transcriber. Quill records your mic and the c
 
 Compared with the [original quill](https://github.com/digimata/quill):
 
+- **An app like any other**: open Quill from Applications, no terminal window; it can open at login.
 - **Calls record themselves**: Zoom, Yandex Telemost and Kontur Talk apps, and Google Meet, Zoom and Telemost in a browser, from joining to leaving.
 - **Who said what**: remote voices are told apart and named, from the call window or from voices you saved.
 - **Live transcript** in a window during the meeting, and an optional assistant that answers "what was just said?" through a server you choose.
@@ -21,9 +22,10 @@ Whatever watches calls, changes the microphone, stops a recording by itself or s
 
 ```sh
 ./scripts/build-macos
-sudo ./scripts/install-macos
-quill install --launch-at-login   # optional
+./scripts/install-macos   # with sudo, also adds the quill command
 ```
+
+This puts **Quill** into Applications. Open it like any other app: it lives in the menu bar, as a feather, and needs no terminal. To have it always there, turn on **Settings… → General → Open at login**.
 
 Requires macOS 15+. Apple Silicon is recommended for transcription speed.
 

@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font: 13px system-ui, sans-serif; }
+body.popup { width: 270px; margin: 0; padding: 12px; }
+body.page { max-width: 760px; margin: 32px auto; padding: 0 16px; font-size: 14px; }
+header { display: flex; gap: 8px; align-items: center; font-size: 15px; }
+section { margin-top: 12px; }
+p { margin: 0 0 8px; line-height: 1.4; }
+.note { opacity: .7; }
+.bad { color: #d33; }
+button { font: inherit; padding: 4px 12px; }
+textarea { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+footer { margin-top: 12px; border-top: 1px solid #8884; padding-top: 10px; }
+a { color: inherit; }

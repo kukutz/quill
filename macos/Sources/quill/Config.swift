@@ -17,6 +17,7 @@ import Foundation
 ///         "zoom": true, "telemost": true, "talk": true, "browsers": true, "start_delay_seconds": 3,
 ///         "stop_delay_seconds": 20
 ///       },
+///       "browser_extension": { "enabled": false },
 ///       "mic_voice_processing": false,
 ///       "on_stop": "my-hook"
 ///     }
@@ -171,6 +172,13 @@ enum Config {
     /// meeting from another page needs the Accessibility permission.
     static func browserAutoRecordEnabled() -> Bool {
         autoRecord()?["browsers"] as? Bool ?? false
+    }
+
+    /// Listen on this Mac for a browser extension that tells of calls and of
+    /// who speaks in them (`browser/PROTOCOL.md`). Only programs allowed in
+    /// Settings are heard.
+    static func browserExtensionEnabled() -> Bool {
+        (load()?["browser_extension"] as? [String: Any])?["enabled"] as? Bool ?? false
     }
 
     /// Continuous meeting-app audio required before starting. A small

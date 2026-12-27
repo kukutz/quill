@@ -1,0 +1,63 @@
+{
+  "revision": 5,
+  "sites": [
+    {
+      "id": "meet",
+      "name": "Google Meet",
+      "hosts": ["meet.google.com"],
+      "path": "^/([a-z]{3}-[a-z]{4}-[a-z]{3})",
+      "in_call": [{ "button": "\\bleave (call|meeting)|\\bend (call|meeting)|\\bhang up|покинуть|выйти из|завершить (звонок|встречу)" }],
+      "lobby": [{ "button": "\\b(re)?join\\b|присоедин|подключиться|попросить" }],
+      "people": {
+        "each": "[data-participant-id]:has([jsname='QgSmzd'])",
+        "name": [{ "css": "span.notranslate:not([aria-hidden])", "matches": "^(?!.*\\([^)]*(?:presentation|презентац|демонстрац|экран)[^)]*\\))\\S.*" }, { "css": "[jsname='giiMnc'] span", "matches": "^(?!.*\\([^)]*(?:presentation|презентац|демонстрац|экран)[^)]*\\))(\\S.*?)\\1?$" }],
+        "me": { "button": "^backgrounds and |^visual effects|^фоны? и |^визуальные эффекты" },
+        "speaking": { "css": "[jsname='QgSmzd']", "changed": 1000, "times": 2 }
+      }
+    },
+    {
+      "id": "zoom",
+      "name": "Zoom",
+      "hosts": ["zoom.us", "*.zoom.us"],
+      "path": "^/wc/(?:.*?/)?(\\d{9,12})(?:/|$)",
+      "in_call": [{ "button": "\\bleave( meeting)?$|\\bend( meeting)?$|^(un)?mute my microphone|^выйти$|покинуть|завершить (встречу|конференцию)" }],
+      "lobby": [{ "button": "\\b(re)?join\\b|присоедин|подключиться|^войти" }],
+      "people": {
+        "each": ".video-avatar__avatar",
+        "name": [{ "css": ".video-avatar__avatar-footer--main span", "matches": "\\S.*" }, { "css": ".video-avatar__avatar-name" }],
+        "speaking": [
+          { "css": "[class*='__video-frame--active'] .video-avatar__avatar-footer--main:not(:has([class*='mute']))" },
+          { "css": "body:not(:has([class*='__video-frame--active'])) .speaker-active-container__video-frame .video-avatar__avatar-footer--main:not(:has([class*='mute']))" },
+          { "css": "body:not(:has([class*='__video-frame--active'], .speaker-active-container__video-frame)) .speaker-bar-container__video-frame:nth-child(2):last-child .video-avatar__avatar-footer--main:not(:has([class*='mute']))" }
+        ]
+      }
+    },
+    {
+      "id": "telemost",
+      "name": "Telemost",
+      "hosts": ["telemost.yandex.ru", "telemost.yandex.com", "telemost.yandex.by", "telemost.yandex.kz", "telemost.yandex.uz", "telemost.360.yandex.ru"],
+      "path": "^/j/(\\d+)",
+      "in_call": [{ "css": "* >>> [data-testid^='end-call']" }, { "css": "* >>> button", "button": "покинуть|выйти из встречи|leave (the )?(call|meeting)" }],
+      "lobby": [{ "css": "* >>> [data-testid='enter-conference-button']" }, { "button": "продолжить в браузере|continue in (the )?browser" }],
+      "people": {
+        "each": "* >>> div:has(> [class*='avatarWithName'])",
+        "name": { "css": "[class*='participantName'] [title]", "attr": "title", "matches": "\\S.*" },
+        "me": { "css": "[class*='selfView'] [class*='participantName']" },
+        "speaking": { "attr": "class", "matches": "stroke" }
+      }
+    },
+    {
+      "id": "jitsi",
+      "name": "Jitsi Meet",
+      "hosts": ["meet.jit.si", "meet.ffmuc.net"],
+      "in_call": [{ "button": "^leave the meeting|^покинуть" }],
+      "lobby": [{ "button": "^join meeting|присоедин" }],
+      "me": { "css": "#localDisplayName" },
+      "people": {
+        "each": "#localVideoContainer, .videocontainer[id^='participant_']",
+        "name": { "css": ".displayname" },
+        "speaking": { "attr": "class", "matches": "dominant-speaker" }
+      }
+    }
+  ]
+}

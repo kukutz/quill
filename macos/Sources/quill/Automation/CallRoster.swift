@@ -107,6 +107,14 @@ struct SpeakerTimeline: Sendable {
         return others.count == 1 && unread == 0 ? others.first : nil
     }
 
+    /// The person to credit by a browser extension's report: the only other
+    /// one speaking, or the only other one there is.
+    static func reported(_ people: [FedCall.Person], own: String?, everSeen: Int) -> String? {
+        let speaking = people.filter { $0.speaking == true }.map(\.name)
+        if !speaking.isEmpty { return outlined(speaking, unread: 0, own: own) }
+        return self.speaking(people.map { ($0.name, false) }, own: own, participants: nil, everSeen: everSeen)
+    }
+
     /// A tile's name turned out longer than first read.
     mutating func rename(_ old: String, to new: String) {
         for i in marks.indices where marks[i].tile == old { marks[i].tile = new }
@@ -220,7 +228,8 @@ enum ZoomHelper {
 }
 
 /// Polls the call app's meeting window twice a second during a recording and
-/// keeps a `SpeakerTimeline`. Zoom needs the Accessibility permission,
+/// keeps a `SpeakerTimeline`; for a call in a browser, takes what the extension
+/// reports instead. Zoom needs the Accessibility permission,
 /// Telemost and Kontur Talk Screen Recording; silently does nothing without them or a meeting.
 final class CallRoster: @unchecked Sendable {
     static let zoomBundleID = "us.zoom.xos"
@@ -239,6 +248,7 @@ final class CallRoster: @unchecked Sendable {
     private let talk = TileScreen(.talk)
     /// The app this recording follows; nil when started by hand.
     private let service: CallService?
+    private let meeting: String?
     private var lastWindow = Date.distantPast
     private var frameSeen = false
     /// The last reading credited the other tile of a call of two.
@@ -246,8 +256,9 @@ final class CallRoster: @unchecked Sendable {
     /// The user's Zoom display names; matched to a tile when one carries them.
     private let myNames: [String]
 
-    init(service: CallService? = nil, myNames: [String] = Config.callMyNames()) {
+    init(service: CallService? = nil, meeting: String? = nil, myNames: [String] = Config.callMyNames()) {
         self.service = service
+        self.meeting = meeting
         self.myNames = myNames
         for screen in [telemost, talk] {
             screen.onRename = { [weak self] old, new in
@@ -296,18 +307,36 @@ final class CallRoster: @unchecked Sendable {
         case .telemost: if Config.callNamesFromScreen() { poll(telemost) }
         case .talk: if Config.callNamesFromScreen() { poll(talk) }
         case .zoom: pollZoom()
-        case .meetWeb, .zoomWeb, .telemostWeb: break
+        case .meetWeb, .zoomWeb, .telemostWeb, .fed: pollFeed()
         }
     }
 
     /// The app a recording started by hand is probably of.
     private func guess() -> CallService {
         if ZoomHelper.pid() != nil { return .zoom }
+        if !CallFeed.shared.calls().isEmpty { return .fed }
         if Date().timeIntervalSince(talkCheck.at) >= 5 {
             talkCheck = (Date(), CallActivityMonitor.activeCall(among: AudioProcess.all(), in: [.talk]) != nil)
         }
         if talkCheck.inCall { return .talk }
         return telemost.running ? .telemost : .zoom
+    }
+
+    private func pollFeed() {
+        let now = Date()
+        guard let (people, me, everSeen) = CallFeed.shared.people(in: meeting, at: now) else {
+            lock.withLock { timeline.record(nil, at: now) }
+            return
+        }
+        if !seen, !people.isEmpty {
+            seen = true
+            FileHandle.standardError.write(Data("live: the browser extension names \(people.count) people — naming voices from them\n".utf8))
+        }
+        let mine = me ?? SpeakerTimeline.mine(people.map(\.name), names: myNames)
+        lock.withLock {
+            if let mine { timeline.knownOwn = mine }
+            timeline.record(SpeakerTimeline.reported(people, own: timeline.ownTile, everSeen: everSeen), at: now)
+        }
     }
 
     private func poll(_ screen: TileScreen) {

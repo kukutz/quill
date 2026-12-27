@@ -10,6 +10,7 @@ Compared with the [original quill](https://github.com/digimata/quill):
 
 - **An app like any other**: open Quill from Applications, no terminal window; it can open at login.
 - **Calls record themselves**: Zoom, Yandex Telemost and Kontur Talk apps, and Google Meet, Zoom and Telemost in a browser, from joining to leaving.
+- **A browser extension** for Chromium and Firefox: notices calls in any tab and names who speaks where a site's rules tell. Sites are added without updating it or quill, and your own extension can [talk to quill too](browser/PROTOCOL.md).
 - **Who said what**: remote voices are told apart and named, from the call window or from voices you saved.
 - **Live transcript** in a window during the meeting, and an optional assistant that answers "what was just said?" through a server you choose.
 - **Your choice of speech model**: Whisper by default, GigaAM for Russian, Parakeet for speed, or a Whisper model of your own.
@@ -34,6 +35,8 @@ Requires macOS 15+. Apple Silicon is recommended for transcription speed.
 1. Click the feather in the menu bar and choose **Start recording**. First use asks for microphone and system audio permissions.
 2. Choose **Stop recording** when the meeting ends. Transcription starts automatically.
 3. The transcript lands in `~/Recordings/<yyyy.MM.dd-HHmm>/transcript.md`, next to the audio.
+
+For calls in a browser, add the [browser extension](browser/README.md).
 
 See the [macOS documentation](macos/README.md) for configuration, the CLI, and troubleshooting.
 

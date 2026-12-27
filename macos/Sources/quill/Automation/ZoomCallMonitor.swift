@@ -8,7 +8,10 @@ enum CallService: String, Hashable, Sendable {
     case meetWeb = "Google Meet (browser)"
     case zoomWeb = "Zoom (browser)"
     case telemostWeb = "Telemost (browser)"
+    /// Whatever a browser extension reports.
+    case fed = "Browser extension"
 
+    /// Found by quill itself in a browser's window.
     static let inBrowser: Set<CallService> = [.meetWeb, .zoomWeb, .telemostWeb]
 }
 
@@ -22,6 +25,11 @@ struct CallIdentity: Equatable, Sendable {
     /// The meeting's code, for a call in a browser, whose process stays the
     /// same from call to call. Never logged or saved.
     var meeting: String?
+    /// What the extension calls the service.
+    var site: String?
+
+    /// For the log.
+    var label: String { site.map { "\($0) (extension)" } ?? service.rawValue }
 }
 
 /// Debounces a noisy optional call identity into call-boundary transitions.
@@ -151,7 +159,10 @@ final class CallActivityMonitor {
     private func poll() {
         let processes = AudioProcess.all()
         // A call in an app goes before one in a browser.
-        let call = Self.activeCall(among: processes, in: enabledServices, current: gate.activeCall) ?? browserCall(among: processes)
+        let call = Self.activeCall(among: processes, in: enabledServices, current: gate.activeCall)
+            ?? CallFeed.follow(
+                active: gate.activeCall, fed: enabledServices.contains(.fed) ? CallFeed.shared.calls() : [],
+                seen: browserCall(among: processes))
         let now = ProcessInfo.processInfo.systemUptime
         switch gate.observe(call: call, at: now) {
         case .started(let call):

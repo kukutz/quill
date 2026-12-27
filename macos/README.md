@@ -554,6 +554,19 @@ sees one call. When the meeting window comes back after closing and at least
 half of the other participants are new, the recording is cut and a new one
 starts; the same people coming back (say, from another Space) keep it going.
 
+### Calls and names from a browser
+
+Optional, off by default: `"browser_extension": {"enabled": true}`. quill then
+listens on `127.0.0.1:47391` for the [browser extension](../browser/README.md), or
+one of your own ([protocol](../browser/PROTOCOL.md)). Only programs you allowed in
+Settings → Calls are heard; web pages are always turned away. Their keys' hashes
+are in `~/Library/Application Support/quill/connections.json`.
+
+With `auto_record.browsers` on, a reported call is recorded from joining to
+leaving, also in a background tab and without Accessibility. When quill notices the same
+call by itself, it stays one recording. With `call_names.enabled` on, the names it
+reports are used like those from Zoom's tiles.
+
 ### Assistant
 
 Optional, off by default, and the one feature that sends anything off the Mac.
@@ -625,6 +638,7 @@ quill voices remove <name-or-id>
 quill install --launch-at-login   # the same as "Open at login", and start now
 quill install --uninstall         # undo it and quit
 quill setup-gigaam [--use]   # download the GigaAM engine
+quill listen                 # print what a browser extension reports
 quill assist-token --from-env MY_TOKEN   # store the assistant's token
 quill live-test <audio>      # streaming-model speed/accuracy on a file
 quill live-replay <session> --out <dir> [--ask]  # replay a recording live

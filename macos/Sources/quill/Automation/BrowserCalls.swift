@@ -108,10 +108,19 @@ struct MeetingPage: Equatable, Sendable {
     /// Buttons are named in the page's language: English and Russian.
     static func state(buttons: some Sequence<String>) -> State {
         var lobby = false
+        // Telemost's side panel can hang up before one has joined.
+        var panel = false
+        var entrance = false
         for button in buttons {
-            if leaves(button) { return .inCall }
+            if button.lowercased().contains(/^\s*(завершить звонок|end call)\s*$/) {
+                panel = true
+            } else if leaves(button) {
+                return .inCall
+            }
             if joins(button) { lobby = true }
+            if button.lowercased().contains(/^\s*(подключиться|join)\s*$/) { entrance = true }
         }
+        if panel, !entrance { return .inCall }
         return lobby ? .lobby : .unclear
     }
 

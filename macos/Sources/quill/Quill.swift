@@ -9,7 +9,7 @@ struct Quill: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "quill",
         abstract: "Local meeting recorder + transcriber. Records mic and system audio as two tracks, then transcribes on-device.",
-        subcommands: [Run.self, Doctor.self, Reprocess.self, Install.self, Voices.self, LiveTest.self, LiveReplay.self, LiveDiarizeTest.self, CallProbeCommand.self, AssistTokenCommand.self, SetupGigaAM.self],
+        subcommands: [Run.self, Doctor.self, Reprocess.self, Install.self, Voices.self, LiveTest.self, LiveReplay.self, LiveDiarizeTest.self, CallProbeCommand.self, AssistTokenCommand.self, SetupGigaAM.self, Listen.self],
         defaultSubcommand: Run.self
     )
 }
@@ -226,6 +226,7 @@ final class AppController {
     private var captureStatus = RecordingSession.CaptureStatus.allHealthy
     private var ticker: Timer?
     private var callMonitor: CallActivityMonitor?
+    private var feedServer: FeedServer?
     private var inputGuard: PreferredInputGuard?
     private var live: LiveSession?
     private var lastLive: LiveSession?
@@ -286,11 +287,11 @@ final class AppController {
 
     // MARK: Settings
 
-    func showSettings() {
+    func showSettings(_ pane: SettingsView.Pane? = nil) {
         let window = settingsWindow ?? SettingsWindow()
         settingsWindow = window
         window.onChange = { [weak self] in self?.settingsChanged() }
-        window.show()
+        window.show(pane)
     }
 
     /// Everything read at the time of use (engine, language, names, limits)
@@ -328,7 +329,27 @@ final class AppController {
             guardian.start()
             inputGuard = guardian
         }
+        configureFeed()
         configureCallMonitor()
+    }
+
+    private func configureFeed() {
+        guard Config.browserExtensionEnabled() else {
+            feedServer?.stop()
+            feedServer = nil
+            return
+        }
+        guard feedServer == nil else { return }
+        FeedConnections.shared.onAsk = { [weak self] in
+            Task { @MainActor in self?.showSettings(.calls) }
+        }
+        let server = FeedServer()
+        feedServer = server
+        server.start { problem in
+            FileHandle.standardError.write(Data(
+                (problem.map { "browser extension: can't listen on port \(FeedServer.port): \($0)\n" }
+                    ?? "browser extension: listening on 127.0.0.1:\(FeedServer.port) · \(FeedConnections.shared.list.count) allowed\n").utf8))
+        }
     }
 
     private func configureCallMonitor() {
@@ -340,7 +361,9 @@ final class AppController {
         if Config.talkAutoRecordEnabled() { automaticServices.insert(.talk) }
         if Config.browserAutoRecordEnabled() {
             automaticServices.formUnion(CallService.inBrowser)
-            if !AXIsProcessTrusted() {
+            if Config.browserExtensionEnabled() {
+                automaticServices.insert(.fed)
+            } else if !AXIsProcessTrusted() {
                 FileHandle.standardError.write(Data(
                     "accessibility: not granted · calls in browsers can't be told (System Settings → Privacy & Security → Accessibility)\n".utf8))
             }
@@ -488,6 +511,7 @@ final class AppController {
     /// Stop any live session cleanly (finalizing files) and exit.
     func shutdown() {
         callMonitor?.stop()
+        feedServer?.stop()
         inputGuard?.stop()
         stopSession()
         NSApp.terminate(nil)
@@ -592,11 +616,13 @@ final class AppController {
             }
             try newSession.start()
             session = newSession
+            CallFeed.shared.recording = true
             // Call tiles: who speaks (live voice names) and, in Zoom, when a
             // new meeting starts without the call audio stopping.
-            // Browser windows aren't read for names.
-            if Config.callNamesEnabled(), !(origin.service.map(CallService.inBrowser.contains) ?? false) {
-                let roster = CallRoster(service: origin.service)
+            // A call in a browser has names only from the extension.
+            let inBrowser = origin.service.map(CallService.inBrowser.contains) ?? false
+            if Config.callNamesEnabled(), !inBrowser || Config.browserExtensionEnabled() {
+                let roster = CallRoster(service: origin.service, meeting: inCall?.meeting)
                 roster.onNewMeeting = { [weak self] in
                     Task { @MainActor in self?.zoomMeetingChanged() }
                 }
@@ -640,6 +666,7 @@ final class AppController {
                 "○ stopped · \(elapsed) · \(result.status.rawValue) · \(session.dir.path)\n".utf8
             ))
         self.session = nil
+        CallFeed.shared.recording = false
         stopLive()
         roster?.stop()
         // Before the session is queued: the final transcript reads this file.
@@ -690,18 +717,18 @@ final class AppController {
         if let session, sessionOrigin == .manual, Date().timeIntervalSince(session.startedAt) < 60 {
             sessionOrigin = .automatic(call.service)
             FileHandle.standardError.write(Data(
-                "\(call.service.rawValue) call detected · the recording just started follows it\n".utf8
+                "\(call.label) call detected · the recording just started follows it\n".utf8
             ))
             return
         }
         guard session == nil else {
             FileHandle.standardError.write(Data(
-                "\(call.service.rawValue) call detected · recording already active; leaving manual state unchanged\n".utf8
+                "\(call.label) call detected · recording already active; leaving manual state unchanged\n".utf8
             ))
             return
         }
         FileHandle.standardError.write(Data(
-            "\(call.service.rawValue) call detected · starting recording\n".utf8
+            "\(call.label) call detected · starting recording\n".utf8
         ))
         startSession(origin: .automatic(call.service))
     }
@@ -713,7 +740,7 @@ final class AppController {
             return
         }
         FileHandle.standardError.write(Data(
-            "\(from.service.rawValue) call changed to \(to.service.rawValue) · splitting recording session\n".utf8
+            "\(from.label) call changed to \(to.label) · splitting recording session\n".utf8
         ))
         stopSession()
         startSession(origin: .automatic(to.service))
@@ -738,7 +765,7 @@ final class AppController {
             return
         }
         FileHandle.standardError.write(Data(
-            "\(call.service.rawValue) call ended · stopping automatic recording\n".utf8
+            "\(call.label) call ended · stopping automatic recording\n".utf8
         ))
         stopSession()
     }

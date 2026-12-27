@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Test call</title>
+<div id="stage"></div>
+<script>
+// /m/<code>: a call by rules. Anything else: one by its connection only.
+const stage = document.getElementById('stage')
+const lobby = () => { stage.innerHTML = '<button aria-label="Join now"></button>' }
+const join = () => {
+  stage.innerHTML = '<button aria-label="Leave call"></button>' +
+    ['Ann Example', 'Boris Sample', 'Clara Test'].map(name => `<div class="tile"><i class="m0"></i><span class="who">${name}</span></div>`).join('')
+  stage.querySelector('.tile').dataset.self = ''
+}
+const hideButtons = () => stage.querySelector('button').remove()
+// Everything goes into a floating window, as Meet does while the tab is hidden.
+const float = async () => {
+  const floating = await documentPictureInPicture.requestWindow()
+  floating.addEventListener('pagehide', () => document.body.prepend(stage))
+  floating.document.body.append(stage)
+}
+let talking
+const talk = index => {
+  clearInterval(talking)
+  const meter = stage.querySelectorAll('.tile i')[index]
+  let n = 0
+  if (meter) talking = setInterval(() => { meter.className = `m${++n % 3}` }, 100)
+}
+let ends = []
+const connect = async withMicrophone => {
+  let stream
+  if (withMicrophone) stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  else {
+    const context = new AudioContext(), out = context.createMediaStreamDestination(), tone = context.createOscillator()
+    tone.connect(out); tone.start(); stream = out.stream
+  }
+  const [a, b] = ends = [new RTCPeerConnection(), new RTCPeerConnection()]
+  a.onicecandidate = event => b.addIceCandidate(event.candidate)
+  b.onicecandidate = event => a.addIceCandidate(event.candidate)
+  stream.getTracks().forEach(track => a.addTrack(track, stream))
+  await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription)
+  await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription)
+  await new Promise(done => { const check = () => b.connectionState === 'connected' ? done() : setTimeout(check, 50); check() })
+  return 'connected'
+}
+const hangUp = () => ends.forEach(one => one.close())
+if (location.pathname.startsWith('/m/')) lobby()
+</script>

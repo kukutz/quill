@@ -14,8 +14,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         didSet { store.onChange = onChange }
     }
 
-    func show() {
+    func show(_ pane: SettingsView.Pane? = nil) {
         Self.installEditMenu()
+        if let pane { store.asked = pane }
         store.refresh()
         if window == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(store: store)))
@@ -69,16 +70,22 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var tokenStored = false
     @Published private(set) var microphones: [String] = []
     @Published private(set) var voices: [VoiceProfile] = []
+    /// Programs that may tell of calls, and those that ask to.
+    @Published private(set) var connections: [FeedConnections.Connection] = []
+    @Published private(set) var asking: [FeedConnections.Connection] = []
+    /// The pane to turn to.
+    @Published var asked: SettingsView.Pane?
     /// Bumped to redraw: the values themselves are read from `Config`, which
     /// also knows the defaults.
     @Published private var revision = 0
     private var installing: Task<Void, Never>?
     private let file: ConfigFile
     private let library: VoiceProfileStore
+    private let feeds: FeedConnections
     var onChange: (() -> Void)?
 
-    init(file: ConfigFile = ConfigFile(), library: VoiceProfileStore = VoiceProfileStore()) {
-        (self.file, self.library) = (file, library)
+    init(file: ConfigFile = ConfigFile(), library: VoiceProfileStore = VoiceProfileStore(), feeds: FeedConnections = .shared) {
+        (self.file, self.library, self.feeds) = (file, library, feeds)
     }
 
     func refresh() {
@@ -91,6 +98,7 @@ final class SettingsStore: ObservableObject {
         microphones = PreferredInputGuard.inputDevices().filter { !$0.isBuiltIn }.map(\.name)
         tokenStored = AssistToken.isStored()
         loadVoices()
+        loadConnections()
         revision += 1
     }
 
@@ -101,6 +109,24 @@ final class SettingsStore: ObservableObject {
             voices = []
             problem = "\(error)"
         }
+    }
+
+    private func loadConnections() { (connections, asking) = (feeds.list, feeds.waiting()) }
+
+    func allow(_ id: String) { editConnections { try $0.allow(id) } }
+
+    func refuse(_ id: String) { editConnections { $0.refuse(id) } }
+
+    func disconnect(_ id: String) { editConnections { try $0.remove(id) } }
+
+    private func editConnections(_ change: (FeedConnections) throws -> Void) {
+        do {
+            problem = nil
+            try change(feeds)
+        } catch {
+            problem = "\(error)"
+        }
+        loadConnections()
     }
 
     func renameVoice(_ id: String, to name: String) { editVoices { try $0.rename(id: id, to: name) } }
@@ -264,6 +290,14 @@ struct SettingsView: View {
             .padding(12)
         }
         .frame(minWidth: 560, minHeight: 420)
+        .onAppear(perform: turn)
+        .onChange(of: store.asked) { turn() }
+    }
+
+    private func turn() {
+        guard let asked = store.asked else { return }
+        pane = asked
+        store.asked = nil
     }
 
     // MARK: General
@@ -589,7 +623,7 @@ struct SettingsView: View {
                         "Google Meet, Zoom and Telemost. While a browser uses the microphone, quill looks at the address and buttons of its open tab.",
                         "Google Meet, Zoom и Телемост. Пока браузер использует микрофон, quill смотрит на адрес и кнопки открытой вкладки."))
             }
-            if Config.browserAutoRecordEnabled() {
+            if Config.browserAutoRecordEnabled(), !Config.browserExtensionEnabled() || store.connections.isEmpty {
                 permission(tr("Accessibility", "Универсальный доступ"), granted: AXIsProcessTrusted(), pane: "Privacy_Accessibility")
             }
             if Config.zoomAutoRecordEnabled() || Config.telemostAutoRecordEnabled() || Config.talkAutoRecordEnabled() || Config.browserAutoRecordEnabled() {
@@ -606,12 +640,45 @@ struct SettingsView: View {
             note(tr("Tell the people in the call that you are recording.", "Предупреждайте собеседников о записи."))
         }
         Section {
+            Toggle(isOn: store.binding("browser_extension.enabled", Config.browserExtensionEnabled)) {
+                Text(tr("Listen to the browser extension", "Слушать расширение браузера"))
+                Text(
+                    tr(
+                        "It tells quill when a call in a browser starts and ends, whichever tab is in front, and who is speaking. New sites are added in the extension, without a new quill.",
+                        "Оно сообщает quill, когда звонок в браузере начался и закончился, какая бы вкладка ни была открыта, и кто говорит. Новые сайты добавляются в расширении, без обновления quill."))
+            }
+            if Config.browserExtensionEnabled() {
+                ForEach(store.asking) { one in
+                    LabeledContent {
+                        Button(tr("Allow", "Разрешить")) { store.allow(one.id) }
+                        Button(tr("Refuse", "Отказать")) { store.refuse(one.id) }
+                    } label: {
+                        Text(tr("“\(one.name)” asks to connect", "«\(one.name)» просит подключиться")).bold()
+                        if let origin = one.origin { Text(verbatim: origin) }
+                    }
+                }
+                ForEach(store.connections) { one in
+                    LabeledContent {
+                        Button(tr("Disconnect", "Отключить")) { store.disconnect(one.id) }
+                    } label: {
+                        Text(verbatim: one.name)
+                        if let origin = one.origin { Text(verbatim: origin) }
+                    }
+                }
+                if store.asking.isEmpty, store.connections.isEmpty {
+                    Text(tr("Nothing is connected: click quill's icon in the browser, then Connect.", "Ничего не подключено: нажмите значок quill в браузере, затем «Подключить».")).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text(tr("Browser extension", "Расширение браузера"))
+        }
+        Section {
             Toggle(isOn: store.binding("call_names.enabled", Config.callNamesEnabled)) {
                 Text(tr("Take names from the call window", "Брать имена из окна звонка"))
                 Text(
                     tr(
-                        "Names voices after the Zoom, Telemost or Kontur Talk tile that is speaking, and starts a new recording when one Zoom meeting follows another.",
-                        "Подписывает голоса по говорящей плитке Zoom, Телемоста или Толка и начинает новую запись, когда одна встреча Zoom сменяет другую."))
+                        "Names voices after the Zoom, Telemost or Kontur Talk tile that is speaking, or after the browser extension's word, and starts a new recording when one Zoom meeting follows another.",
+                        "Подписывает голоса по говорящей плитке Zoom, Телемоста или Толка либо по данным расширения браузера и начинает новую запись, когда одна встреча Zoom сменяет другую."))
             }
             if Config.callNamesEnabled() {
                 permission(

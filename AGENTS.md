@@ -29,6 +29,7 @@ object to one.
      "transcription": { "engine": "whisper", "language": "en" },
      "diarization": { "enabled": true, "identify_speakers": true },
      "auto_record": { "zoom": true, "telemost": true, "talk": true, "browsers": true },
+     "browser_extension": { "enabled": true },
      "call_names": { "enabled": true, "screen": true },
      "live": { "enabled": true, "remember_voices": true },
      "preferred_input": "built-in",
@@ -51,6 +52,7 @@ object to one.
 | `diarization` | Remote people as separate speakers instead of one `them`, and names for saved voices |
 | `auto_record` | Zoom, Telemost and Kontur Talk calls, and Google Meet, Zoom and Telemost in a browser (needs Accessibility), are recorded by themselves, from joining to leaving |
 | `call_names` | Names from the call window next to what was said; back-to-back Zoom meetings become separate recordings |
+| `browser_extension` | Calls in any browser tab and names from them, once the user has added the [extension](browser/README.md) and allowed it |
 | `live` | A window with the transcript while people are talking |
 | `live.remember_voices` | A voice named once is recognised in later meetings |
 | `preferred_input` | Headphones no longer switch the Mac to their poor microphone |
@@ -69,6 +71,11 @@ allowed to send meetings to, or with a model on this Mac. Store the token with
   the first recording; `call_names` needs Accessibility and Screen Recording in
   System Settings → Privacy & Security. The *Calls* tab of quill's Settings shows
   which are granted and opens the right page.
+- **Add the browser extension**, if they have calls in a browser: load
+  `browser/extension` in the browser, click its icon, then **Connect**, and **Allow**
+  in quill's Settings. Steps are in [browser/README.md](browser/README.md). If their
+  call site isn't known, write rules for it: [browser/SITES.md](browser/SITES.md),
+  "Working rules out". quill itself never needs a change for that.
 - **Tell the others in the call** that it is being recorded, and agree to keep
   voiceprints: they are biometric data, stored only on this Mac.
 
@@ -80,6 +87,7 @@ in **Settings…** in quill's menu.
 
 ## 4. If you change the code
 
-Run `swift test` in `macos/`. Tests and examples use invented names and synthetic
+Run `swift test` in `macos/`, and `node browser/test/run.mjs` for the extension. A
+call site that changed needs only new rules: [browser/SITES.md](browser/SITES.md). Tests and examples use invented names and synthetic
 data, never real meetings. New behaviour that watches, sends or changes something
 is off by default and gets a switch in Settings.

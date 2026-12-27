@@ -21,6 +21,10 @@
   the final transcript, and splitting of back-to-back Zoom meetings (opt-in).
 - Added automatic recording of calls in the Kontur Talk desktop app, and of Google
   Meet, Zoom and Telemost calls in a browser (opt-in).
+- Added a browser extension for Chromium browsers and Firefox: calls in a
+  background tab, names of the speakers, and new sites without a new version of
+  it or of quill. Any other extension can use the same open
+  [protocol](browser/PROTOCOL.md) (opt-in).
 - Recordings survive a crash, a kill or a power loss: the next launch finishes
   and transcribes them. Before, such a recording was lost.
 - Names given in the live window now reach the final transcript, and a wrong one

@@ -1,0 +1,89 @@
+{
+  "name": {
+    "message": "Quill: calls"
+  },
+  "description": {
+    "message": "Tells the Quill app on this Mac when a call in the browser starts and ends, and who is speaking."
+  },
+  "state_ready": {
+    "message": "Connected to quill."
+  },
+  "stateRecording": {
+    "message": "quill is recording this call."
+  },
+  "state_away": {
+    "message": "quill doesn't answer. Open it and turn on Settings → Calls → Listen to the browser extension."
+  },
+  "state_stranger": {
+    "message": "quill is here but doesn't know this browser yet."
+  },
+  "state_error": {
+    "message": "quill answered with an error."
+  },
+  "stateWaiting": {
+    "message": "Now click Allow in quill's Settings, which have just opened."
+  },
+  "connect": {
+    "message": "Connect"
+  },
+  "allow": {
+    "message": "Allow"
+  },
+  "missing": {
+    "message": "Not allowed to look at: $1"
+  },
+  "here": {
+    "message": "Notice calls on $1"
+  },
+  "hintKnown": {
+    "message": "There are rules for this site."
+  },
+  "hintAny": {
+    "message": "There are no rules for this site. A call is told by its connection and microphone, without names."
+  },
+  "rulesTitle": {
+    "message": "Site rules"
+  },
+  "rulesAbout": {
+    "message": "Rules say how to tell a call on a site's page and where its people are. They are data, not code. The format is in browser/SITES.md in quill's repository."
+  },
+  "ownTitle": {
+    "message": "Your own"
+  },
+  "ownAbout": {
+    "message": "One site or {\"sites\": […]}. They replace shared rules with the same id and work at once, on open pages too."
+  },
+  "save": {
+    "message": "Save"
+  },
+  "saved": {
+    "message": "Saved."
+  },
+  "savedNoAccess": {
+    "message": "Saved, but the site isn't allowed."
+  },
+  "sharedTitle": {
+    "message": "Shared"
+  },
+  "sharedAbout": {
+    "message": "Looked for every 6 hours at this address. The request says nothing about you or your calls."
+  },
+  "updateNow": {
+    "message": "Update now"
+  },
+  "revision": {
+    "message": "Revision $1."
+  },
+  "fromOwn": {
+    "message": "your own"
+  },
+  "fromClick": {
+    "message": "switched on by hand, no rules"
+  },
+  "fromShared": {
+    "message": "shared"
+  },
+  "off": {
+    "message": "off"
+  }
+}

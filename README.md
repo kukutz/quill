@@ -37,6 +37,7 @@ Requires macOS 15+. Apple Silicon is recommended for transcription speed.
 3. The transcript lands in `~/Recordings/<yyyy.MM.dd-HHmm>/transcript.md`, next to the audio.
 
 For calls in a browser, add the [browser extension](browser/README.md).
+If a site doesn't work there, see [what to do](browser/README.md#your-site-or-browser-isnt-supported).
 
 See the [macOS documentation](macos/README.md) for configuration, the CLI, and troubleshooting.
 

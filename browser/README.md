@@ -44,8 +44,12 @@ extension: a browser gives access to a new site only when the user agrees.
 2. For names, or if that misses calls, the site needs rules: a few lines of JSON,
    put into the extension on its *Site rules* page. They work at once. Write them
    by [SITES.md](SITES.md), or give the request below to an AI agent.
-3. To give them to everybody, open a pull request that adds them to
-   [`sites.json`](extension/sites.json). Nobody has to update anything.
+3. To give them to everybody, open a pull request to `kukutz/quill`, branch `master`,
+   that adds them to [`sites.json`](extension/sites.json). GitHub offers the repository
+   this one was forked from first: change that. Nobody has to update anything
+   afterwards, only allow the new site once.
+4. No agent and no wish to write rules:
+   [report the site](https://github.com/kukutz/quill/issues/new?template=site.yml).
 
 **The browser.**
 
@@ -62,7 +66,10 @@ extension: a browser gives access to a new site only when the user agrees.
 > SITE. Read `browser/SITES.md` in https://github.com/kukutz/quill and follow
 > "Working rules out" there. Ask me to join a test call and to do what you need seen. Give me
 > the finished JSON to paste into the extension's *Site rules* page, and tell me what you
-> could not check.
+> could not check. When I confirm that it works, ask me whether to share it. If I agree, add it to
+> `browser/extension/sites.json`, raise `revision` and open a pull request to
+> `kukutz/quill`, branch `master`, not to its parent repository. Say there what was checked
+> and what wasn't, and leave out people's names and meeting links.
 
 For a browser:
 

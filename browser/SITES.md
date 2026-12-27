@@ -105,4 +105,4 @@ attributes, ids. Names like `css-1tj1k60` change with every release; use
 the site may show.
 
 To share rules, add them to `extension/sites.json`, raise its `revision` and open a
-pull request: extensions take a list only if it is newer than the one they have.
+pull request to `kukutz/quill`, branch `master`: extensions take a list only if it is newer than the one they have.

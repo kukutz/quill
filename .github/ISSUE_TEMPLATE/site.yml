@@ -1,0 +1,38 @@
+name: A call site doesn't work
+description: The browser extension misses calls on a site, or gives no names or wrong ones there. По-русски тоже можно.
+title: "Site: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please leave out people's names, meeting links and codes, and hide them in screenshots.
+        An AI agent may fix it for you right away: [what to tell it](https://github.com/kukutz/quill/blob/master/browser/README.md#your-site-or-browser-isnt-supported).
+  - type: input
+    id: site
+    attributes:
+      label: Site
+      description: Only its address, without the meeting's link.
+      placeholder: meet.example.com
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and its version
+      placeholder: Chrome 140
+    validations:
+      required: true
+  - type: checkboxes
+    id: wrong
+    attributes:
+      label: What goes wrong
+      options:
+        - label: Recording doesn't start
+        - label: Recording doesn't stop, or stops too early
+        - label: There are no names
+        - label: Names are given to the wrong people
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: When it happens, for example only while a screen is shared. Rules you or your agent have tried.

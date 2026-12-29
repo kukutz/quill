@@ -239,6 +239,15 @@ enum Config {
         return [560, 1120, 2240].contains(value) ? value : 1120
     }
 
+    static let liveTextSizes = 10...32
+    static let liveTextSizeDefault = 13
+
+    /// Size of the text in the live window and in the assistant's answers.
+    static func liveTextSize() -> Int {
+        let size = (live()?["text_size"] as? NSNumber)?.intValue ?? liveTextSizeDefault
+        return min(max(size, liveTextSizes.lowerBound), liveTextSizes.upperBound)
+    }
+
     /// Open the live window automatically when a recording starts.
     static func liveShowWindow() -> Bool { live()?["show_window"] as? Bool ?? true }
 

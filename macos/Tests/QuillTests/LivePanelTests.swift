@@ -67,4 +67,28 @@ struct LivePanelTests {
         #expect(links(naming).map(\.1) == [2])
         #expect(LiveTranscriptPanel.voiceID(from: "https://example.com") == nil)
     }
+
+    @Test func largerTextKeepsTheSameLineInView() {
+        let panel = LiveTranscriptPanel()
+        var asked: [Int] = []
+        panel.onTextSize = { asked.append($0) }
+        panel.setTextSize(13)
+        panel.update(lines(60))
+        panel.debugWindow.makeLarger()
+        #expect(asked == [14])
+        #expect(panel.debugScrollState.distanceFromBottom <= 1)
+        let text = panel.debugAttributedText
+        #expect((text.attribute(.font, at: text.length - 2, effectiveRange: nil) as? NSFont)?.pointSize == 14)
+
+        panel.debugUserScroll(toY: 900)
+        let before = panel.debugTopLine
+        panel.setTextSize(24)
+        #expect(panel.debugTopLine == before)
+        #expect(panel.debugScrollState.follow == false)
+        #expect(asked == [14])  // set from outside: nothing to save again
+
+        panel.setTextSize(Config.liveTextSizes.upperBound)
+        panel.debugWindow.makeLarger()
+        #expect(asked == [14])
+    }
 }

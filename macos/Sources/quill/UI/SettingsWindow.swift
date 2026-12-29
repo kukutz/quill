@@ -304,6 +304,12 @@ struct SettingsView: View {
 
     @ViewBuilder private var general: some View {
         Section {
+            LabeledContent(tr("Version", "Версия")) {
+                HStack {
+                    Text(verbatim: AppVersion.text)
+                    Button(tr("What's new…", "Что нового…")) { NSWorkspace.shared.open(AppVersion.releases) }
+                }
+            }
             Picker(tr("Interface language", "Язык интерфейса"), selection: store.binding("ui_language") { Config.uiLanguage().rawValue }) {
                 Text(verbatim: "English").tag("en")
                 Text(verbatim: "Русский").tag("ru")
@@ -726,6 +732,10 @@ struct SettingsView: View {
             }
             if Config.liveEnabled() {
                 Toggle(tr("Open the window when a recording starts", "Открывать окно с началом записи"), isOn: store.binding("live.show_window", Config.liveShowWindow))
+                Stepper(value: store.binding("live.text_size", Config.liveTextSize), in: Config.liveTextSizes) {
+                    LabeledContent(tr("Text size", "Размер текста")) { Text(verbatim: "\(Config.liveTextSize())") }
+                    Text(tr("Also A− and A+ in the window's title bar.", "Ещё это кнопки A− и A+ в заголовке окна."))
+                }
                 Toggle(isOn: store.binding("live.refine", Config.liveRefine)) {
                     Text(tr("Correct each line with a more accurate model", "Уточнять каждую реплику более точной моделью"))
                     Text(tr("GigaAM when it is chosen in Transcription, otherwise Whisper. It stays in memory during the recording.", "Это GigaAM, если она выбрана в «Расшифровке», иначе Whisper. Модель занимает память всю запись."))

@@ -9,6 +9,7 @@ struct Quill: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "quill",
         abstract: "Local meeting recorder + transcriber. Records mic and system audio as two tracks, then transcribes on-device.",
+        version: AppVersion.text,
         subcommands: [Run.self, Doctor.self, Reprocess.self, Install.self, Voices.self, LiveTest.self, LiveReplay.self, LiveDiarizeTest.self, CallProbeCommand.self, AssistTokenCommand.self, SetupGigaAM.self, Listen.self],
         defaultSubcommand: Run.self
     )
@@ -299,6 +300,7 @@ final class AppController {
     /// a call: that would restart the call monitor and with it the recording.
     private func settingsChanged() {
         UILanguage.reload()
+        showTextSize(Config.liveTextSize())
         menuBar.relabel()
         needsConfigure = true
         settingsTimer?.invalidate()
@@ -428,6 +430,7 @@ final class AppController {
             panelShape = shape
             let panel = LiveTranscriptPanel()
             livePanel = panel
+            panel.onTextSize = { [weak self] in self?.saveTextSize($0) }
             if Config.liveSpeakers() {
                 panel.onNameVoice = { [weak self] id, name, remember in
                     guard let session = self?.live ?? self?.lastLive else { return }
@@ -443,6 +446,7 @@ final class AppController {
                 panel.onPreset = { [weak self] preset in self?.ask(nil, preset: preset) }
                 let answers = AssistPanel()
                 answers.onAsk = { [weak self] question in self?.ask(question) }
+                answers.onTextSize = { [weak self] in self?.saveTextSize($0) }
                 assistPanel = answers
             } else {
                 assistPanel = nil
@@ -460,6 +464,21 @@ final class AppController {
         }
         menuBar.setLiveItems(enabled: true, assistHotkey: hotkeyLabel)
         warmLiveModels()
+    }
+
+    /// A size chosen in one window holds for both, and for the next meetings.
+    private func saveTextSize(_ size: Int) {
+        showTextSize(size)
+        do {
+            try ConfigFile().set("live.text_size", to: size)
+        } catch {
+            FileHandle.standardError.write(Data("couldn't save the text size: \(error)\n".utf8))
+        }
+    }
+
+    private func showTextSize(_ size: Int) {
+        livePanel?.setTextSize(size)
+        assistPanel?.setTextSize(size)
     }
 
     /// Load the streaming model now and keep it, so the first meeting

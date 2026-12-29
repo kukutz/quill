@@ -91,3 +91,8 @@ Run `swift test` in `macos/`, and `node browser/test/run.mjs` for the extension.
 call site that changed needs only new rules: [browser/SITES.md](browser/SITES.md). Tests and examples use invented names and synthetic
 data, never real meetings. New behaviour that watches, sends or changes something
 is off by default and gets a switch in Settings.
+
+Versions are `0.MINOR.PATCH`: a new feature raises MINOR, a fix alone raises PATCH. Write
+what changed for the user under `## Unreleased` at the top of [CHANGELOG.md](CHANGELOG.md).
+To release, turn that heading into `## 0.3.0 - 2027-01-31`, commit, push to `master`, and run
+`./scripts/release`: it tags the commit and publishes that section as the release's notes.

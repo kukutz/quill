@@ -1,11 +1,84 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// Drawn in its own colour: a title bar would blend it into the background.
+private final class PlainButton: NSButton {
+    override var allowsVibrancy: Bool { false }
+}
+
+/// A panel whose text the user can make larger or smaller: A− and A+ in its
+/// title bar, or ⌘+, ⌘− and ⌘0 once it is clicked.
+@MainActor
+final class TextPanel: NSPanel {
+    /// The size the user asked for.
+    var onTextSize: ((Int) -> Void)?
+    private var smaller: NSButton?
+    private var larger: NSButton?
+    private(set) var textSize = Config.liveTextSize() {
+        didSet { enableButtons() }
+    }
+
+    func addTextSizeButtons() {
+        let smaller = button("A−", tr("Smaller text (⌘−)", "Мельче (⌘−)"), #selector(makeSmaller))
+        let larger = button("A+", tr("Larger text (⌘+)", "Крупнее (⌘+)"), #selector(makeLarger))
+        (self.smaller, self.larger) = (smaller, larger)
+        let row = NSStackView(views: [smaller, larger])
+        row.spacing = 2
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
+        row.frame.size = row.fittingSize
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = row
+        accessory.layoutAttribute = .trailing
+        addTitlebarAccessoryViewController(accessory)
+        enableButtons()
+    }
+
+    private func button(_ title: String, _ about: String, _ action: Selector) -> NSButton {
+        let button = PlainButton(title: title, target: self, action: action)
+        button.isBordered = false
+        button.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor])
+        button.toolTip = about
+        button.setAccessibilityLabel(about)
+        return button
+    }
+
+    private func enableButtons() {
+        smaller?.isEnabled = textSize > Config.liveTextSizes.lowerBound
+        larger?.isEnabled = textSize < Config.liveTextSizes.upperBound
+    }
+
+    @objc func makeSmaller() { ask(textSize - 1) }
+    @objc func makeLarger() { ask(textSize + 1) }
+
+    private func ask(_ size: Int) {
+        guard Config.liveTextSizes.contains(size), size != textSize else { return }
+        textSize = size
+        onTextSize?(size)
+    }
+
+    /// Another panel or the settings changed it.
+    func take(_ size: Int) { textSize = size }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control])
+        guard flags == .command else { return super.performKeyEquivalent(with: event) }
+        switch event.charactersIgnoringModifiers {
+        case "+", "=": makeLarger()
+        case "-", "_": makeSmaller()
+        case "0": ask(Config.liveTextSizeDefault)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}
+
 /// Floating, non-activating window with the live transcript. It stays above
 /// the meeting app without taking keyboard focus from it.
 @MainActor
 final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate {
-    private let panel: NSPanel
+    private let panel: TextPanel
     private let textView: NSTextView
     private var lastRendered: [LiveUtterance] = []
     private var status: String?
@@ -27,6 +100,41 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
     /// the flag asks to remember the voice for future meetings.
     var onNameVoice: ((Int, String?, Bool) -> Void)?
 
+    /// The size of the text was changed in this window.
+    var onTextSize: ((Int) -> Void)? {
+        didSet { panel.onTextSize = { [weak self] in self?.resized($0) } }
+    }
+
+    private func resized(_ size: Int) {
+        redraw()
+        onTextSize?(size)
+    }
+
+    /// The size of the text was changed elsewhere.
+    func setTextSize(_ size: Int) {
+        guard size != panel.textSize else { return }
+        panel.take(size)
+        redraw()
+    }
+
+    /// Draw the same lines in another size, with the same one on top.
+    private func redraw() {
+        guard let clip = textView.enclosingScrollView?.contentView, let layout = textView.layoutManager,
+            let container = textView.textContainer
+        else { return }
+        let origin = textView.textContainerOrigin
+        let top = layout.characterIndex(
+            for: NSPoint(x: 0, y: clip.bounds.minY - origin.y), in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+        draw()
+        guard !follow, top < (textView.string as NSString).length else { return }
+        layout.ensureLayout(for: container)
+        let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: top), effectiveRange: nil)
+        scrollingProgrammatically = true
+        clip.scroll(to: NSPoint(x: 0, y: line.minY + origin.y))
+        textView.enclosingScrollView?.reflectScrolledClipView(clip)
+        scrollingProgrammatically = false
+    }
+
     @objc private func askRecent() { onPreset?(.recent) }
     @objc private func askAsksOfMe() { onPreset?(.asksOfMe) }
     /// Follow new lines while the user keeps the view at (or near) the end.
@@ -37,7 +145,7 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
     private static let followSlack: CGFloat = 80
 
     override init() {
-        panel = NSPanel(
+        panel = TextPanel(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 360),
             styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
             backing: .buffered, defer: true)
@@ -53,7 +161,7 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
         textView.isEditable = false
         textView.isSelectable = true
         textView.textContainerInset = NSSize(width: 8, height: 8)
-        textView.font = .systemFont(ofSize: 13)
+        panel.addTextSizeButtons()
 
         // Transcript on top, a bar with the one-click summaries below.
         let recent = NSButton(title: tr("Last 2 min", "Последние 2 мин"), target: nil, action: nil)
@@ -108,6 +216,18 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
     }
 
     var debugContentView: NSView? { panel.contentView }
+    var debugWindow: TextPanel { panel }
+
+    /// For tests: the first line in view.
+    var debugTopLine: String {
+        guard let clip = textView.enclosingScrollView?.contentView, let layout = textView.layoutManager,
+            let container = textView.textContainer
+        else { return "" }
+        let point = NSPoint(x: 0, y: clip.bounds.minY - textView.textContainerOrigin.y + 1)
+        let index = layout.characterIndex(for: point, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+        let whole = textView.string as NSString
+        return whole.substring(with: whole.lineRange(for: NSRange(location: index, length: 0)))
+    }
 
     /// For tests: how far the view is from the end, and whether it follows.
     var debugScrollState: (distanceFromBottom: CGFloat, follow: Bool) { (distanceFromBottom(), follow) }
@@ -224,11 +344,16 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
     func update(_ lines: [LiveUtterance]) {
         guard lines != lastRendered else { return }
         lastRendered = lines
+        draw()
+    }
+
+    private func draw() {
+        let size = CGFloat(panel.textSize)
         let text = NSMutableAttributedString()
-        for line in lines {
+        for line in lastRendered {
             let mine = line.speaker == TrackKind.mic.speaker
             let head: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: size - 2, weight: .semibold),
                 .foregroundColor: mine ? NSColor.systemBlue : Self.voiceColor(line.voiceID),
             ]
             text.append(NSAttributedString(string: "\(LiveTranscript.clock(line.start)) ", attributes: head))
@@ -244,7 +369,7 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
                 NSAttributedString(
                     string: line.text + "\n",
                     attributes: [
-                        .font: NSFont.systemFont(ofSize: 13),
+                        .font: NSFont.systemFont(ofSize: size),
                         .foregroundColor: line.refined ? NSColor.labelColor : NSColor.secondaryLabelColor,
                     ]))
         }
@@ -261,13 +386,14 @@ final class LiveTranscriptPanel: NSObject, NSWindowDelegate, NSTextViewDelegate 
 /// follow-up question. It does take focus, so the question can be typed.
 @MainActor
 final class AssistPanel: NSObject, NSTextFieldDelegate {
-    private let panel: NSPanel
+    private let panel: TextPanel
     private let answer: NSTextView
+    private var shown = ""
     private let field: NSTextField
     var onAsk: ((String?) -> Void)?
 
     override init() {
-        panel = NSPanel(
+        panel = TextPanel(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),
             styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered, defer: true)
@@ -281,7 +407,7 @@ final class AssistPanel: NSObject, NSTextFieldDelegate {
         answer = scroll.documentView as! NSTextView
         answer.isEditable = false
         answer.textContainerInset = NSSize(width: 8, height: 8)
-        answer.font = .systemFont(ofSize: 13)
+        panel.addTextSizeButtons()
 
         field = NSTextField()
         field.placeholderString = tr("Your question about the meeting — Enter", "Свой вопрос по встрече — Enter")
@@ -297,6 +423,22 @@ final class AssistPanel: NSObject, NSTextFieldDelegate {
         field.target = self
         field.action = #selector(submit)
         if panel.frame.origin == .zero { panel.center() }
+    }
+
+    var onTextSize: ((Int) -> Void)? {
+        didSet {
+            panel.onTextSize = { [weak self] size in
+                guard let self else { return }
+                set(shown)
+                onTextSize?(size)
+            }
+        }
+    }
+
+    func setTextSize(_ size: Int) {
+        guard size != panel.textSize else { return }
+        panel.take(size)
+        set(shown)
     }
 
     func showThinking(_ question: String?) {
@@ -322,6 +464,8 @@ final class AssistPanel: NSObject, NSTextFieldDelegate {
     }
 
     private func set(_ markdown: String) {
+        shown = markdown
+        let size = CGFloat(panel.textSize)
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace)
         if let parsed = try? AttributedString(markdown: markdown, options: options) {
@@ -332,12 +476,13 @@ final class AssistPanel: NSObject, NSTextFieldDelegate {
             ns.enumerateAttribute(.font, in: NSRange(location: 0, length: ns.length)) { value, range, _ in
                 let bold = (value as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false
                 ns.addAttribute(
-                    .font, value: bold ? NSFont.boldSystemFont(ofSize: 13) : NSFont.systemFont(ofSize: 13),
+                    .font, value: bold ? NSFont.boldSystemFont(ofSize: size) : NSFont.systemFont(ofSize: size),
                     range: range)
             }
             answer.textStorage?.setAttributedString(ns)
         } else {
             answer.string = markdown
+            answer.font = .systemFont(ofSize: size)
         }
     }
 

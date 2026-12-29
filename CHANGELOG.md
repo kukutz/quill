@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (fork)
+## 0.2.0 - 2026-12-29
+
+The first numbered version of this fork: everything since upstream's 0.1.3.
 
 - **Changed default:** recordings are transcribed with Whisper instead of
   Parakeet. Set `transcription.engine` to `"parakeet"` to keep the old one.
@@ -15,6 +17,8 @@
   your own from a folder or Hugging Face.
 - Added a list of saved voices to Settings, to rename or delete them.
 - Added a live transcript window with voice labels (opt-in).
+- Added a text size for the live window and the assistant's answers: A− and A+ in the
+  title bar, ⌘+ and ⌘−, or Settings.
 - Added an assistant that answers questions about the meeting through a server
   you configure (opt-in, no default server).
 - Added speaker names from the Zoom, Telemost and Kontur Talk windows, in the live window and
@@ -38,6 +42,7 @@
 - Added [AGENTS.md](AGENTS.md): what an AI agent should turn on when it sets quill
   up for you.
 - With a preferred microphone set, a Bluetooth headset mic is never recorded from.
+- Added the version to Settings and `quill --version`.
 
 ## 0.1.3 - 2026-08-04
 

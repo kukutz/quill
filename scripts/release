@@ -1,0 +1,26 @@
+#!/bin/sh
+# Publishes the version at the top of CHANGELOG.md: a tag on the current commit
+# and a GitHub release with that section as its notes.
+#   ./scripts/release --dry-run   only shows them
+set -eu
+
+repo=kukutz/quill
+cd "$(dirname -- "$0")/.."
+fail() { echo "release: $1" >&2; exit 1; }
+
+heading=$(grep -m 1 '^## ' CHANGELOG.md)
+version=$(printf '%s\n' "$heading" | sed -n 's/^## \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\) - [0-9-]*$/\1/p')
+[ -n "$version" ] || fail "the top of CHANGELOG.md is \"$heading\", not \"## 1.2.3 - 2027-01-31\""
+# Links to files here must lead somewhere from the release's page too.
+notes=$(awk '/^## /{ if (seen++) exit; next } seen' CHANGELOG.md |
+    sed -E "s#\]\(([^):]+)\)#](https://github.com/$repo/blob/v$version/\1)#g")
+printf 'v%s on %s\n%s\n' "$version" "$(git rev-parse --short HEAD)" "$notes"
+[ "${1:-}" != --dry-run ] || exit 0
+
+[ -z "$(git status --porcelain)" ] || fail "commit your changes first"
+git fetch -q origin
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] || fail "push this commit to master first"
+! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "v$version exists already"
+git tag -a "v$version" -m "quill $version"
+git push -q origin "refs/tags/v$version"
+printf '%s\n' "$notes" | gh release create "v$version" --repo "$repo" --verify-tag --title "quill $version" --notes-file -

@@ -588,6 +588,7 @@ send meeting content to. A model served on this Mac works too.
   "enabled": true,
   "show_window": true,
   "chunk_ms": 1120,
+  "text_size": 13,
   "assist": {
     "enabled": true,
     "hotkey": "ctrl+alt+space",

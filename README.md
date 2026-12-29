@@ -39,6 +39,8 @@ Requires macOS 15+. Apple Silicon is recommended for transcription speed.
 For calls in a browser, add the [browser extension](browser/README.md).
 If a site doesn't work there, see [what to do](browser/README.md#your-site-or-browser-isnt-supported).
 
+To update, run `git pull` and the two scripts above. What is new is on the [releases](https://github.com/kukutz/quill/releases) page; **Watch → Custom → Releases** there tells you of new ones.
+
 See the [macOS documentation](macos/README.md) for configuration, the CLI, and troubleshooting.
 
 Turn on what you need in **Settings…** in the same menu.
